@@ -1,5 +1,5 @@
 (() => {
-  const MAX_HISTORY = 12;
+  const MAX_HISTORY = 24;
   const chatHistory = [];
   let isOpen = false;
   let isSending = false;
@@ -10,7 +10,9 @@
 
   function formatReply(text) {
     return esc(text)
+      .replace(/^[-*] (.+)$/gm, '• $1')
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
       .replace(/\n/g, '<br>');
   }
 
@@ -41,7 +43,7 @@
         </div>
       </div>
       <form class="chat-input-row" id="chatForm">
-        <input type="text" id="chatInput" placeholder="Ask anything..." maxlength="1500" autocomplete="off" required>
+        <input type="text" id="chatInput" placeholder="Ask anything..." maxlength="8000" autocomplete="off" required>
         <button type="submit" id="chatSend" aria-label="Send message">➤</button>
       </form>
     </section>

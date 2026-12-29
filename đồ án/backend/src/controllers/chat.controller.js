@@ -6,6 +6,11 @@ const MODEL_CHAIN = [
   'gemini-3.5-flash-lite'
 ].filter((model, index, list) => model && list.indexOf(model) === index);
 
+const MAX_INPUT_CHARS = 8000;
+const MAX_HISTORY_TURNS = 24;
+const MAX_HISTORY_ITEM_CHARS = 8000;
+const MAX_OUTPUT_TOKENS = 8192;
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function buildUserContext(user) {
@@ -15,11 +20,11 @@ async function buildUserContext(user) {
         pool.query(
           `SELECT order_code, total_amount, order_status,
             (SELECT t.payment_status FROM transactions t WHERE t.order_id = o.id ORDER BY t.created_at DESC LIMIT 1) AS payment_status
-           FROM orders o WHERE buyer_id = $1 ORDER BY created_at DESC LIMIT 8`,
+           FROM orders o WHERE buyer_id = $1 ORDER BY created_at DESC LIMIT 10`,
           [user.id]
         ),
         pool.query(
-          `SELECT name, price, stock_quantity FROM products WHERE status = 'active' AND stock_quantity > 0 ORDER BY created_at DESC LIMIT 12`
+          `SELECT name, price, stock_quantity, description FROM products WHERE status = 'active' AND stock_quantity > 0 ORDER BY created_at DESC LIMIT 20`
         )
       ]);
       return `User: ${user.fullName} (role: buyer).
@@ -29,11 +34,11 @@ Available marketplace products (${products.rowCount}): ${JSON.stringify(products
     if (user.role === 'seller') {
       const [orders, products] = await Promise.all([
         pool.query(
-          `SELECT order_code, total_amount, order_status FROM orders WHERE seller_id = $1 ORDER BY created_at DESC LIMIT 8`,
+          `SELECT order_code, total_amount, order_status FROM orders WHERE seller_id = $1 ORDER BY created_at DESC LIMIT 10`,
           [user.id]
         ),
         pool.query(
-          `SELECT name, price, stock_quantity, status FROM products WHERE seller_id = $1 ORDER BY created_at DESC LIMIT 12`,
+          `SELECT name, price, stock_quantity, status FROM products WHERE seller_id = $1 ORDER BY created_at DESC LIMIT 20`,
           [user.id]
         )
       ]);
@@ -52,7 +57,7 @@ Store products (${products.rowCount}): ${JSON.stringify(products.rows)}`;
       pool.query(
         `SELECT t.transaction_reference, t.amount, o.order_code
          FROM transactions t JOIN orders o ON o.id = t.order_id
-         WHERE t.payment_status IN ('submitted','under_review') ORDER BY t.created_at ASC LIMIT 8`
+         WHERE t.payment_status IN ('submitted','under_review') ORDER BY t.created_at ASC LIMIT 12`
       )
     ]);
     return `User: ${user.fullName} (role: admin).
@@ -66,9 +71,9 @@ Pending verification queue: ${JSON.stringify(pending.rows)}`;
 function normalizeContents(history, message) {
   const safe = [];
   if (Array.isArray(history)) {
-    for (const item of history.slice(-10)) {
+    for (const item of history.slice(-MAX_HISTORY_TURNS)) {
       const role = item?.role === 'model' ? 'model' : item?.role === 'user' ? 'user' : null;
-      const text = typeof item?.text === 'string' ? item.text.trim().slice(0, 2000) : '';
+      const text = typeof item?.text === 'string' ? item.text.trim().slice(0, MAX_HISTORY_ITEM_CHARS) : '';
       if (!role || !text) continue;
       if (safe.length === 0 && role !== 'user') continue;
       if (safe.length > 0 && safe[safe.length - 1].role === role) {
@@ -88,6 +93,13 @@ function normalizeContents(history, message) {
 
 async function callGemini(model, apiKey, systemText, contents) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const generationConfig = {
+    maxOutputTokens: MAX_OUTPUT_TOKENS
+  };
+  if (/^gemini-(3|4)/i.test(model)) {
+    generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
+  }
+
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -97,12 +109,9 @@ async function callGemini(model, apiKey, systemText, contents) {
     body: JSON.stringify({
       system_instruction: { parts: [{ text: systemText }] },
       contents,
-      generationConfig: {
-        temperature: 0.7,
-        maxOutputTokens: 1024
-      }
+      generationConfig
     }),
-    signal: AbortSignal.timeout(15000)
+    signal: AbortSignal.timeout(25000)
   });
 
   const payload = await response.json().catch(() => ({}));
@@ -127,7 +136,7 @@ async function askAssistant(req, res) {
   if (!rawMessage) {
     return res.status(400).json({ success: false, message: 'Please enter a message.' });
   }
-  const message = rawMessage.slice(0, 2000);
+  const message = rawMessage.slice(0, MAX_INPUT_CHARS);
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   const context = await buildUserContext(req.user);
 
@@ -141,9 +150,10 @@ async function askAssistant(req, res) {
 
   const systemText = [
     'You are TrustLedger AI Assistant, a friendly, helpful, intelligent assistant embedded inside the TrustLedger e-commerce and transaction verification dashboard.',
-    'Answer ANY question naturally and accurately (both general knowledge questions and TrustLedger-specific questions).',
+    'Answer ANY question naturally, thoroughly, and accurately (both general knowledge questions and TrustLedger-specific questions).',
+    'Give detailed, well-structured responses using clear paragraphs and bullet points when helpful. Never cut an answer short to just 1-2 sentences unless the user explicitly asks for a brief reply.',
     'Always reply in the same language the user writes in (Vietnamese if they write Vietnamese, English if they write English).',
-    'Keep answers clear, concise, and easy to read. Format prices in VND when referencing store products or orders.',
+    'Format prices in VND when referencing store products or orders.',
     'Only discuss data belonging to the current logged-in user context below. Never invent orders or expose private data of other users.',
     'Current live database context:',
     context
