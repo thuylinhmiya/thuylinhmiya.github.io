@@ -1,7 +1,12 @@
 const { pool } = require('../config/db');
 
-const PRIMARY_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
-const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const MODEL_CHAIN = [
+  process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite'
+].filter((model, index, list) => model && list.indexOf(model) === index);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function buildUserContext(user) {
   try {
@@ -97,7 +102,7 @@ async function callGemini(model, apiKey, systemText, contents) {
         maxOutputTokens: 1024
       }
     }),
-    signal: AbortSignal.timeout(25000)
+    signal: AbortSignal.timeout(15000)
   });
 
   const payload = await response.json().catch(() => ({}));
@@ -145,25 +150,37 @@ async function askAssistant(req, res) {
   ].join('\n');
 
   const contents = normalizeContents(req.body?.history, message);
+  let sawRateLimit = false;
 
-  try {
-    const reply = await callGemini(PRIMARY_MODEL, apiKey, systemText, contents);
-    return res.json({ success: true, mode: 'gemini', model: PRIMARY_MODEL, reply });
-  } catch (primaryErr) {
-    if ([404, 429, 500, 503].includes(primaryErr.status) && PRIMARY_MODEL !== FALLBACK_MODEL) {
-      try {
-        const reply = await callGemini(FALLBACK_MODEL, apiKey, systemText, contents);
-        return res.json({ success: true, mode: 'gemini', model: FALLBACK_MODEL, reply });
-      } catch (fallbackErr) {
-        console.error('Gemini fallback error:', fallbackErr.message);
+  for (let i = 0; i < MODEL_CHAIN.length; i += 1) {
+    const model = MODEL_CHAIN[i];
+    try {
+      const reply = await callGemini(model, apiKey, systemText, contents);
+      return res.json({ success: true, mode: 'gemini', model, reply });
+    } catch (err) {
+      console.error(`Gemini error (${model}, status=${err.status || err.name}):`, err.message);
+      if (err.status === 401 || err.status === 403) {
+        return res.status(502).json({
+          success: false,
+          message: 'AI API key is invalid or unauthorized. Please check GEMINI_API_KEY in Render.'
+        });
       }
+      if (err.status === 429) sawRateLimit = true;
+      if (i < MODEL_CHAIN.length - 1) await sleep(600);
     }
-    console.error('Gemini API error:', primaryErr.message);
-    return res.status(502).json({
+  }
+
+  if (sawRateLimit) {
+    return res.status(429).json({
       success: false,
-      message: 'AI assistant is temporarily busy. Please try again in a moment.'
+      message: 'Free AI rate limit reached. Please wait about 30 seconds and try again.'
     });
   }
+
+  return res.status(502).json({
+    success: false,
+    message: 'AI assistant is temporarily busy. Please try again in a moment.'
+  });
 }
 
 module.exports = { askAssistant };

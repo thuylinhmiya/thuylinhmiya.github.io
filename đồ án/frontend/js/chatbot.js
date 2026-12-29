@@ -32,7 +32,7 @@
       </header>
       <div class="chat-messages" id="chatMessages">
         <div class="chat-bubble bot">
-          Hi! I'm <strong>TrustLedger AI</strong>. Ask me anything — from checking your orders and products to general questions in English or Vietnamese.
+          Hi! I'm <strong>TrustLedger AI</strong>. Ask me anything — from checking your orders and products to general questions.
         </div>
         <div class="chat-suggestions" id="chatSuggestions">
           <button type="button" class="chat-chip" data-prompt="Summarize my current orders">My orders?</button>

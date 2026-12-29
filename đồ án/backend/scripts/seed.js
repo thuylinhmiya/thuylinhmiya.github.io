@@ -30,8 +30,26 @@ async function run() {
     );
     await client.query(
       `INSERT INTO seller_profiles(user_id,shop_name,shop_description,verification_status)
-       VALUES($1,'Bao Store','Cửa hàng mẫu phục vụ kiểm thử TrustLedger','passed')
-       ON CONFLICT(user_id) DO NOTHING`, [ids.seller]
+       VALUES($1,'Bao Store','Sample store for TrustLedger testing','passed')
+       ON CONFLICT(user_id) DO UPDATE SET shop_description=EXCLUDED.shop_description`, [ids.seller]
+    );
+
+    // Convert legacy Vietnamese demo records to English if they already exist
+    await client.query(
+      `UPDATE products
+       SET name='Sample Bluetooth Headphones', description='Demo product for order flow testing'
+       WHERE name='Tai nghe Bluetooth mẫu'`
+    );
+    await client.query(
+      `UPDATE order_items
+       SET product_name='Sample Bluetooth Headphones'
+       WHERE product_name='Tai nghe Bluetooth mẫu'`
+    );
+    await client.query(
+      `UPDATE notifications
+       SET title='Order awaiting verification',
+           message='Payment evidence for order TL-DEMO-0001 is under review.'
+       WHERE title='Đơn hàng đang chờ xác minh'`
     );
 
     const existingAddress = await client.query(
@@ -48,13 +66,13 @@ async function run() {
     }
 
     const existingProduct = await client.query(
-      `SELECT id FROM products WHERE seller_id=$1 AND name='Tai nghe Bluetooth mẫu' LIMIT 1`, [ids.seller]
+      `SELECT id FROM products WHERE seller_id=$1 AND name='Sample Bluetooth Headphones' LIMIT 1`, [ids.seller]
     );
     let productId = existingProduct.rows[0]?.id;
     if (!productId) {
       const productResult = await client.query(
         `INSERT INTO products(seller_id,name,description,price,stock_quantity,status)
-         VALUES($1,'Tai nghe Bluetooth mẫu','Sản phẩm demo để kiểm thử luồng đặt hàng',590000,20,'active')
+         VALUES($1,'Sample Bluetooth Headphones','Demo product for order flow testing',590000,20,'active')
          RETURNING id`, [ids.seller]
       );
       productId = productResult.rows[0].id;
@@ -75,7 +93,7 @@ async function run() {
     );
     await client.query(
       `INSERT INTO order_items(order_id,product_id,product_name,unit_price,quantity,line_total)
-       SELECT $1,$2,'Tai nghe Bluetooth mẫu',590000,1,590000
+       SELECT $1,$2,'Sample Bluetooth Headphones',590000,1,590000
        WHERE NOT EXISTS (SELECT 1 FROM order_items WHERE order_id=$1)`, [orderId, productId]
     );
 
@@ -104,12 +122,11 @@ async function run() {
     );
     await client.query(
       `INSERT INTO notifications(user_id,title,message,notification_type,reference_type,reference_id)
-       SELECT $1,'Đơn hàng đang chờ xác minh','Bằng chứng thanh toán của đơn TL-DEMO-0001 đang được kiểm tra.','transaction','transaction',$2
+       SELECT $1,'Order awaiting verification','Payment evidence for order TL-DEMO-0001 is under review.','transaction','transaction',$2
        WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE user_id=$1 AND reference_id=$2)`, [ids.buyer, transactionId]
     );
 
-    // Additional deterministic demo orders make each role dashboard useful on first launch.
-    // These are clearly labelled sample records, not real payments or shipments.
+    // Additional deterministic demo orders for dashboard preview.
     const demoOrders = [
       { code: 'TL-DEMO-0002', status: 'confirmed', payment: 'verified', product: 'Mechanical Keyboard', price: 1250000, fee: 35000, ref: 'TL-TXN-DEMO-0002' },
       { code: 'TL-DEMO-0003', status: 'processing', payment: 'verified', product: 'Wireless Mouse', price: 420000, fee: 25000, ref: 'TL-TXN-DEMO-0003' },
@@ -150,12 +167,12 @@ async function run() {
         [demoOrderId, itemProductId, item.product, item.price]
       );
       const paidAt = item.payment === 'verified' ? new Date() : null;
-        const tx = await client.query(
-          `INSERT INTO transactions(order_id,transaction_reference,amount,payment_method,payment_status,paid_at)
-          VALUES($1,$2,$3,'bank_transfer',$4,$5)
-          ON CONFLICT(transaction_reference) DO NOTHING RETURNING id`,
-          [demoOrderId, item.ref, item.price + item.fee, item.payment, paidAt]
-        );
+      const tx = await client.query(
+        `INSERT INTO transactions(order_id,transaction_reference,amount,payment_method,payment_status,paid_at)
+         VALUES($1,$2,$3,'bank_transfer',$4,$5)
+         ON CONFLICT(transaction_reference) DO NOTHING RETURNING id`,
+        [demoOrderId, item.ref, item.price + item.fee, item.payment, paidAt]
+      );
       let txId = tx.rows[0]?.id;
       if (!txId) txId = (await client.query('SELECT id FROM transactions WHERE transaction_reference=$1', [item.ref])).rows[0].id;
       await client.query(
@@ -166,12 +183,12 @@ async function run() {
       if (item.status === 'shipped' || item.status === 'delivered') {
         const shipStatus = item.status === 'delivered' ? 'delivered' : 'shipped';
         const deliveredAt = shipStatus === 'delivered' ? new Date(Date.now() - 86400000) : null;
-          const shipment = await client.query(
-            `INSERT INTO shipments(order_id,carrier_name,tracking_code,shipment_status,shipped_at,delivered_at)
-             VALUES($1,'Demo Carrier',$2,$3,NOW()-INTERVAL '2 days',$4)
-             ON CONFLICT(order_id) DO UPDATE SET shipment_status=EXCLUDED.shipment_status
-             RETURNING id`, [demoOrderId, `TL-TRACK-${item.code.slice(-4)}`, shipStatus, deliveredAt]
-          );
+        const shipment = await client.query(
+          `INSERT INTO shipments(order_id,carrier_name,tracking_code,shipment_status,shipped_at,delivered_at)
+           VALUES($1,'Demo Carrier',$2,$3,NOW()-INTERVAL '2 days',$4)
+           ON CONFLICT(order_id) DO UPDATE SET shipment_status=EXCLUDED.shipment_status
+           RETURNING id`, [demoOrderId, `TL-TRACK-${item.code.slice(-4)}`, shipStatus, deliveredAt]
+        );
         await client.query(
           `INSERT INTO shipment_events(shipment_id,event_status,location,description)
            SELECT $1,$2,'Ha Noi, Viet Nam','Demo shipment event for dashboard preview'
