@@ -1,9 +1,11 @@
 const express = require('express');
 const controller = require('../controllers/dashboard.controller');
+const chatController = require('../controllers/chat.controller');
 const { authenticateRequest, requireRole } = require('../services/auth.service');
 const router = express.Router();
 router.use(authenticateRequest);
 router.get('/overview', controller.getOverview);
+router.post('/chat', chatController.askAssistant);
 router.post('/orders', requireRole('buyer'), controller.createBuyerOrder);
 router.post('/products', requireRole('seller'), controller.createProduct);
 router.patch('/products/:id', requireRole('seller'), controller.updateProduct);
