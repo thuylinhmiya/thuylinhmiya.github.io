@@ -7,6 +7,7 @@ const authRoutes = require('./routes/auth.routes');
 const dashboardRoutes = require('./routes/dashboard.routes');
 
 const app = express();
+app.set('trust proxy', 1);
 const frontendPath = path.resolve(__dirname, '../../frontend');
 const allowedOrigin = process.env.APP_BASE_URL;
 
