@@ -1,6 +1,44 @@
 const { pool } = require('../config/db');
 
+const PRODUCT_IMAGE_MAP = [
+  [/headphone|earbud|headset|tai nghe/i, 'https://images.unsplash.com/photo-1628116709703-c1c9ad550d36?auto=format&fit=crop&w=800&q=80'],
+  [/keyboard|keycap|ban phim/i, 'https://images.unsplash.com/photo-1796599294983-c24da05c193a?auto=format&fit=crop&w=800&q=80'],
+  [/mouse|chuot/i, 'https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?auto=format&fit=crop&w=800&q=80'],
+  [/usb|hub|adapter|dock/i, 'https://images.unsplash.com/photo-1576012516247-a561f5ae0221?auto=format&fit=crop&w=800&q=80'],
+  [/stand|holder|gia do/i, 'https://images.unsplash.com/photo-1623177578400-52c7f7113539?auto=format&fit=crop&w=800&q=80'],
+  [/lamp|light|den/i, 'https://images.unsplash.com/photo-1517991104123-1d56a6e81ed9?auto=format&fit=crop&w=800&q=80']
+];
+const DEFAULT_PRODUCT_IMAGE = 'https://images.unsplash.com/photo-1623177578400-52c7f7113539?auto=format&fit=crop&w=800&q=80';
+
+function sanitizeImageUrl(url) {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) return trimmed.slice(0, 1000);
+  return '';
+}
+
+function resolveProductImage(name = '', customUrl = '') {
+  const safeCustom = sanitizeImageUrl(customUrl);
+  if (safeCustom) return safeCustom;
+  for (const [pattern, url] of PRODUCT_IMAGE_MAP) {
+    if (pattern.test(String(name))) return url;
+  }
+  return DEFAULT_PRODUCT_IMAGE;
+}
+
+let imageColumnPromise = null;
+function ensureProductImageColumn() {
+  if (!imageColumnPromise) {
+    imageColumnPromise = pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS image_url TEXT').catch((err) => {
+      imageColumnPromise = null;
+      throw err;
+    });
+  }
+  return imageColumnPromise;
+}
+
 async function buyerOverview(userId) {
+  await ensureProductImageColumn();
   const [stats, orders, notifications, marketplace] = await Promise.all([
     pool.query(`SELECT COUNT(*)::int AS total_orders,
       COUNT(*) FILTER (WHERE order_status IN ('pending','awaiting_payment','payment_review','confirmed','processing','shipped','delivered'))::int AS active_orders,
@@ -16,7 +54,7 @@ async function buyerOverview(userId) {
       ORDER BY o.created_at DESC LIMIT 12`, [userId]),
     pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications
       WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId]),
-    pool.query(`SELECT p.id,p.name,p.description,p.price,p.stock_quantity,p.seller_id,
+    pool.query(`SELECT p.id,p.name,p.description,p.price,p.stock_quantity,p.seller_id,p.image_url,
       COALESCE(sp.shop_name, u.full_name) AS seller_name
       FROM products p
       JOIN users u ON u.id=p.seller_id
@@ -24,10 +62,15 @@ async function buyerOverview(userId) {
       WHERE p.status='active' AND p.stock_quantity > 0
       ORDER BY p.created_at DESC LIMIT 24`)
   ]);
-  return { stats: stats.rows[0], orders: orders.rows, notifications: notifications.rows, marketplace: marketplace.rows };
+  const productsWithImages = marketplace.rows.map((p) => ({
+    ...p,
+    image_url: resolveProductImage(p.name, p.image_url)
+  }));
+  return { stats: stats.rows[0], orders: orders.rows, notifications: notifications.rows, marketplace: productsWithImages };
 }
 
 async function sellerOverview(userId) {
+  await ensureProductImageColumn();
   const [stats, orders, products, notifications] = await Promise.all([
     pool.query(`SELECT
       (SELECT COUNT(*)::int FROM products WHERE seller_id=$1) AS total_products,
@@ -41,10 +84,14 @@ async function sellerOverview(userId) {
       (SELECT string_agg(oi.product_name || ' × ' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id=o.id) AS items
       FROM orders o JOIN users u ON u.id=o.buyer_id WHERE o.seller_id=$1
       ORDER BY o.created_at DESC LIMIT 12`, [userId]),
-    pool.query(`SELECT id,name,price,stock_quantity,status,created_at FROM products WHERE seller_id=$1 ORDER BY created_at DESC LIMIT 12`, [userId]),
+    pool.query(`SELECT id,name,price,stock_quantity,status,image_url,created_at FROM products WHERE seller_id=$1 ORDER BY created_at DESC LIMIT 12`, [userId]),
     pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId])
   ]);
-  return { stats: stats.rows[0], orders: orders.rows, products: products.rows, notifications: notifications.rows };
+  const productsWithImages = products.rows.map((p) => ({
+    ...p,
+    image_url: resolveProductImage(p.name, p.image_url)
+  }));
+  return { stats: stats.rows[0], orders: orders.rows, products: productsWithImages, notifications: notifications.rows };
 }
 
 async function adminOverview() {
@@ -209,24 +256,28 @@ async function createBuyerOrder(req, res, next) {
 
 async function createProduct(req, res, next) {
   try {
-    const { name, description = '', price, stockQuantity = 0 } = req.body || {};
+    await ensureProductImageColumn();
+    const { name, description = '', price, stockQuantity = 0, imageUrl = '' } = req.body || {};
     const numericPrice = Number(price);
     const stock = Number(stockQuantity);
     if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 255 || !Number.isFinite(numericPrice) || numericPrice < 0 || !Number.isInteger(stock) || stock < 0) {
       return res.status(400).json({ success: false, message: 'Enter a valid product name, price and stock quantity.' });
     }
-    const result = await pool.query(`INSERT INTO products(seller_id,name,description,price,stock_quantity,status)
-      VALUES($1,$2,$3,$4,$5,$6) RETURNING id,name,description,price,stock_quantity,status,created_at`,
-      [req.user.id, name.trim(), String(description).slice(0,4000), numericPrice, stock, stock > 0 ? 'active' : 'out_of_stock']);
+    const finalImageUrl = sanitizeImageUrl(imageUrl) || null;
+    const result = await pool.query(`INSERT INTO products(seller_id,name,description,price,stock_quantity,status,image_url)
+      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,name,description,price,stock_quantity,status,image_url,created_at`,
+      [req.user.id, name.trim(), String(description).slice(0,4000), numericPrice, stock, stock > 0 ? 'active' : 'out_of_stock', finalImageUrl]);
     await pool.query(`INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,new_values) VALUES($1,'product.create','product',$2,$3::jsonb)`,
       [req.user.id, result.rows[0].id, JSON.stringify({ name: result.rows[0].name })]);
-    res.status(201).json({ success: true, product: result.rows[0] });
+    const product = { ...result.rows[0], image_url: resolveProductImage(result.rows[0].name, result.rows[0].image_url) };
+    res.status(201).json({ success: true, product });
   } catch (error) { next(error); }
 }
 
 async function updateProduct(req, res, next) {
   try {
-    const { name, price, stockQuantity, status } = req.body || {};
+    await ensureProductImageColumn();
+    const { name, price, stockQuantity, status, imageUrl } = req.body || {};
     if (price !== undefined && (!Number.isFinite(Number(price)) || Number(price) < 0)) {
       return res.status(400).json({ success: false, message: 'Price must be a non-negative number.' });
     }
@@ -238,13 +289,14 @@ async function updateProduct(req, res, next) {
     }
     const result = await pool.query(`UPDATE products SET
       name=COALESCE($3,name), price=COALESCE($4,price), stock_quantity=COALESCE($5,stock_quantity),
-      status=COALESCE($6,status), updated_at=NOW()
+      status=COALESCE($6,status), image_url=COALESCE($7,image_url), updated_at=NOW()
       WHERE id=$1 AND seller_id=$2
-      RETURNING id,name,price,stock_quantity,status`,
+      RETURNING id,name,price,stock_quantity,status,image_url`,
       [req.params.id, req.user.id, typeof name === 'string' && name.trim() ? name.trim() : null,
-       price === undefined ? null : Number(price), stockQuantity === undefined ? null : Number(stockQuantity), status || null]);
+       price === undefined ? null : Number(price), stockQuantity === undefined ? null : Number(stockQuantity),
+       status || null, imageUrl !== undefined ? (sanitizeImageUrl(imageUrl) || null) : null]);
     if (!result.rowCount) return res.status(404).json({ success: false, message: 'Product not found.' });
-    res.json({ success: true, product: result.rows[0] });
+    res.json({ success: true, product: { ...result.rows[0], image_url: resolveProductImage(result.rows[0].name, result.rows[0].image_url) } });
   } catch (error) { next(error); }
 }
 

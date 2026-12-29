@@ -28,7 +28,7 @@ function notificationList(items = []) { return items.length ? `<div class="notif
 
 function shopGrid(items = []) {
   if (!items.length) return '<div class="empty-state compact">No active products available yet. Ask a seller to add a product!</div>';
-  return `<div class="product-grid">${items.map(p => `<article class="product-card"><div class="product-meta"><span class="product-seller">${escapeHtml(p.seller_name)}</span><span class="product-stock">${p.stock_quantity} left</span></div><h3>${escapeHtml(p.name)}</h3><p>${escapeHtml(p.description || 'Verified listing on TrustLedger marketplace.')}</p><div class="product-foot"><strong class="product-price">${money(p.price)}</strong><button class="buy-button" data-action="open-order" data-id="${escapeHtml(p.id)}">Buy now ↗</button></div></article>`).join('')}</div>`;
+  return `<div class="product-grid">${items.map(p => `<article class="product-card"><div class="product-thumb"><img src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy"></div><div class="product-meta"><span class="product-seller">${escapeHtml(p.seller_name)}</span><span class="product-stock">${p.stock_quantity} left</span></div><h3>${escapeHtml(p.name)}</h3><p>${escapeHtml(p.description || 'Verified listing on TrustLedger marketplace.')}</p><div class="product-foot"><strong class="product-price">${money(p.price)}</strong><button class="buy-button" data-action="open-order" data-id="${escapeHtml(p.id)}">Buy now ↗</button></div></article>`).join('')}</div>`;
 }
 
 function buyerView(data) {
@@ -43,9 +43,9 @@ function buyerView(data) {
 function sellerView(data) {
   const s = data.stats;
   const orderRows = data.orders.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${date(o.created_at)}</small></td><td>${escapeHtml(o.buyer_name)}</td><td>${escapeHtml(o.items || '—')}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || 'pending')}</td><td>${badge(o.order_status)}</td><td>${o.order_status === 'confirmed' ? `<button class="table-action" data-action="order-processing" data-id="${o.id}">Start processing</button>` : o.order_status === 'processing' ? `<button class="table-action" data-action="order-shipped" data-id="${o.id}">Mark shipped</button>` : o.order_status === 'shipped' ? `<button class="table-action approve" data-action="order-delivered" data-id="${o.id}">Mark delivered</button>` : '—'}</td></tr>`).join('');
-  const productRows = data.products.map(p => `<tr><td><strong>${escapeHtml(p.name)}</strong><small>Added ${date(p.created_at)}</small></td><td>${money(p.price)}</td><td>${p.stock_quantity}</td><td>${badge(p.status)}</td><td><button class="table-action" data-action="toggle-stock" data-id="${p.id}" data-stock="${p.stock_quantity}">${p.stock_quantity > 0 ? 'Set out of stock' : 'Restock'}</button></td></tr>`).join('');
+  const productRows = data.products.map(p => `<tr><td><div class="table-product-cell"><img class="table-thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy"><div><strong>${escapeHtml(p.name)}</strong><small>Added ${date(p.created_at)}</small></div></div></td><td>${money(p.price)}</td><td>${p.stock_quantity}</td><td>${badge(p.status)}</td><td><button class="table-action" data-action="toggle-stock" data-id="${p.id}" data-stock="${p.stock_quantity}">${p.stock_quantity > 0 ? 'Set out of stock' : 'Restock'}</button></td></tr>`).join('');
   return `<section class="stat-grid">${statCard('Products', s.total_products, `${s.active_products} currently active`, '◇')}${statCard('Total orders', s.total_orders, 'Orders received by your store', '▤')}${statCard('Open orders', s.open_orders, 'Require attention or processing', '◷')}${statCard('Verified revenue', money(s.verified_revenue), 'Payments marked verified', '↗', 'sand-card')}</section>
-  <div class="content-grid dashboard-content-grid">${panel('Incoming orders','Orders placed with your store',table(['Order','Buyer','Items','Total','Payment','Order status','Next step'],orderRows,'New orders will appear here.'),'<a class="text-link" href="#orders" data-view="orders">All orders ↗</a>')}${panel('Add a product','Publish an item to your catalogue',`<form id="productForm" class="inline-form"><label>Product name<input name="name" required minlength="2" maxlength="255" placeholder="e.g. Wireless headphones"></label><label>Price (VND)<input name="price" type="number" min="0" step="1" required placeholder="590000"></label><label>Stock quantity<input name="stockQuantity" type="number" min="0" step="1" value="10" required></label><label>Description<textarea name="description" rows="2" placeholder="Product details"></textarea></label><button class="primary-button" type="submit">Create product <span>↗</span></button></form>`)}</div>
+  <div class="content-grid dashboard-content-grid">${panel('Incoming orders','Orders placed with your store',table(['Order','Buyer','Items','Total','Payment','Order status','Next step'],orderRows,'New orders will appear here.'),'<a class="text-link" href="#orders" data-view="orders">All orders ↗</a>')}${panel('Add a product','Publish an item to your catalogue',`<form id="productForm" class="inline-form"><label>Product name<input name="name" required minlength="2" maxlength="255" placeholder="e.g. Wireless headphones"></label><label>Price (VND)<input name="price" type="number" min="0" step="1" required placeholder="590000"></label><label>Stock quantity<input name="stockQuantity" type="number" min="0" step="1" value="10" required></label><label>Product image URL (optional)<input name="imageUrl" type="url" placeholder="https://images.unsplash.com/..."></label><label>Description<textarea name="description" rows="2" placeholder="Product details"></textarea></label><button class="primary-button" type="submit">Create product <span>↗</span></button></form>`)}</div>
   ${panel('Product catalogue','Manage availability and stock',table(['Product','Price','Stock','Status','Action'],productRows,'Your catalogue is empty. Add your first product above.'))}`;
 }
 function adminView(data) {
@@ -67,7 +67,7 @@ function renderSection(view) {
     const rows = list.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${escapeHtml(o.items || date(o.created_at))}</small></td><td>${escapeHtml(o.buyer_name || o.seller_name || '')}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || '—')}</td><td>${badge(o.order_status)}</td></tr>`).join('');
     return panel(state.role === 'buyer' ? 'My orders' : state.role === 'seller' ? 'Store orders' : 'All orders','Order records loaded from PostgreSQL',table(['Order','Other party','Total','Payment','Order status'],rows,'No orders available.'));
   }
-  if (view === 'products' && state.role === 'seller') return sellerView(d).split('</section>')[0] + panel('Product catalogue','Current products',table(['Product','Price','Stock','Status'],d.products.map(p=>`<tr><td>${escapeHtml(p.name)}</td><td>${money(p.price)}</td><td>${p.stock_quantity}</td><td>${badge(p.status)}</td></tr>`).join('')));
+  if (view === 'products' && state.role === 'seller') return sellerView(d).split('</section>')[0] + panel('Product catalogue','Current products',table(['Product','Price','Stock','Status'],d.products.map(p=>`<tr><td><div class="table-product-cell"><img class="table-thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy"><strong>${escapeHtml(p.name)}</strong></div></td><td>${money(p.price)}</td><td>${p.stock_quantity}</td><td>${badge(p.status)}</td></tr>`).join('')));
   if (view === 'notifications' && state.role !== 'admin') return panel('Notifications','Recent account updates',notificationList(d.notifications));
   if (view === 'verifications' && state.role === 'admin') return panel('Verification queue','Manual review actions are recorded in the audit log',table(['Transaction','Buyer','Seller','Amount','Status','Decision'],d.verificationQueue.map(t=>`<tr><td>${escapeHtml(t.transaction_reference)}<small>${escapeHtml(t.order_code)}</small></td><td>${escapeHtml(t.buyer_name)}</td><td>${escapeHtml(t.seller_name)}</td><td>${money(t.amount)}</td><td>${badge(t.payment_status)}</td><td><div class="action-group"><button class="table-action approve" data-action="verify" data-id="${t.transaction_id}" data-decision="verified">Approve</button><button class="table-action reject" data-action="verify" data-id="${t.transaction_id}" data-decision="rejected">Reject</button></div></td></tr>`).join('')));
   if (view === 'disputes' && state.role === 'admin') return panel('Dispute management','Open and in-review cases',table(['Order','Opened by','Reason','Status'],d.disputes.map(x=>`<tr><td>${escapeHtml(x.order_code)}</td><td>${escapeHtml(x.opened_by)}</td><td>${escapeHtml(x.reason)}</td><td>${badge(x.dispute_status)}</td></tr>`).join('')));
@@ -85,6 +85,7 @@ function ensureOrderModal() {
           <div><h2 id="orderModalTitle">Place order</h2><p id="orderModalSub" class="panel-sub"></p></div>
           <button type="button" class="modal-close" id="closeOrderModal" aria-label="Close">✕</button>
         </div>
+        <img id="orderModalImg" class="order-modal-thumb" src="" alt="Product preview">
         <form id="orderForm" class="inline-form">
           <input type="hidden" name="productId" id="orderProductId">
           <label>Quantity<input name="quantity" id="orderQuantity" type="number" min="1" value="1" required></label>
@@ -144,6 +145,9 @@ function openOrderModal(product) {
   state.selectedProduct = product;
   document.querySelector('#orderModalTitle').textContent = product.name;
   document.querySelector('#orderModalSub').textContent = `Sold by ${product.seller_name} · ${product.stock_quantity} available`;
+  const img = document.querySelector('#orderModalImg');
+  img.src = product.image_url;
+  img.alt = product.name;
   document.querySelector('#orderProductId').value = product.id;
   const qtyInput = document.querySelector('#orderQuantity');
   qtyInput.value = 1;
@@ -222,8 +226,20 @@ document.addEventListener('click', async (event) => {
 document.addEventListener('submit', async (event) => {
   if (event.target.id !== 'productForm') return;
   event.preventDefault(); const form = new FormData(event.target); const button = event.target.querySelector('button[type=submit]'); button.disabled = true;
-  try { await dashboardApi('/api/dashboard/products', { method: 'POST', body: JSON.stringify({ name: form.get('name'), price: form.get('price'), stockQuantity: form.get('stockQuantity'), description: form.get('description') }) }); toast('Product created successfully.'); await refresh(); }
-  catch (error) { toast(error.message, 'error'); button.disabled = false; }
+  try {
+    await dashboardApi('/api/dashboard/products', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: form.get('name'),
+        price: form.get('price'),
+        stockQuantity: form.get('stockQuantity'),
+        imageUrl: form.get('imageUrl'),
+        description: form.get('description')
+      })
+    });
+    toast('Product created successfully.');
+    await refresh();
+  } catch (error) { toast(error.message, 'error'); button.disabled = false; }
 });
 document.querySelector('#mobileMenu')?.addEventListener('click', () => document.querySelector('#sidebar').classList.toggle('open'));
 loadDashboard();
