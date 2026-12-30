@@ -10,15 +10,34 @@ const PRODUCT_IMAGE_MAP = [
 ];
 const DEFAULT_PRODUCT_IMAGE = 'https://images.unsplash.com/photo-1623177578400-52c7f7113539?auto=format&fit=crop&w=800&q=80';
 
-function sanitizeImageUrl(url) {
+const ALLOWED_PLATFORMS = ['direct', 'facebook', 'instagram', 'threads'];
+const PLATFORM_DEFAULT_URL = {
+  facebook: 'https://www.facebook.com/marketplace',
+  instagram: 'https://www.instagram.com/',
+  threads: 'https://www.threads.net/'
+};
+const PLATFORM_PREFIX = {
+  facebook: 'FB',
+  instagram: 'IG',
+  threads: 'TH'
+};
+
+function sanitizeUrl(url, allowRelative = false) {
   if (typeof url !== 'string') return '';
   const trimmed = url.trim();
-  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) return trimmed.slice(0, 1000);
+  if (/^https?:\/\//i.test(trimmed) || (allowRelative && trimmed.startsWith('/'))) {
+    return trimmed.slice(0, 1000);
+  }
   return '';
 }
 
+function normalizePlatform(value, fallback = 'direct') {
+  const key = String(value || '').trim().toLowerCase();
+  return ALLOWED_PLATFORMS.includes(key) ? key : fallback;
+}
+
 function resolveProductImage(name = '', customUrl = '') {
-  const safeCustom = sanitizeImageUrl(customUrl);
+  const safeCustom = sanitizeUrl(customUrl, true);
   if (safeCustom) return safeCustom;
   for (const [pattern, url] of PRODUCT_IMAGE_MAP) {
     if (pattern.test(String(name))) return url;
@@ -26,19 +45,41 @@ function resolveProductImage(name = '', customUrl = '') {
   return DEFAULT_PRODUCT_IMAGE;
 }
 
-let imageColumnPromise = null;
-function ensureProductImageColumn() {
-  if (!imageColumnPromise) {
-    imageColumnPromise = pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS image_url TEXT').catch((err) => {
-      imageColumnPromise = null;
+let schemaPromise = null;
+function ensureSchema() {
+  if (!schemaPromise) {
+    schemaPromise = (async () => {
+      await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS image_url TEXT');
+      await pool.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT 'direct'");
+      await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS external_url TEXT');
+      await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT 'direct'");
+      await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_order_id TEXT');
+      await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_url TEXT');
+
+      // Attach sample social platform references to seeded demo records once.
+      await pool.query(`UPDATE orders SET source_platform='facebook', external_order_id='FB-DEMO-1001', external_url='https://www.facebook.com/marketplace' WHERE order_code='TL-DEMO-0001' AND external_order_id IS NULL`);
+      await pool.query(`UPDATE orders SET source_platform='instagram', external_order_id='IG-DEMO-1002', external_url='https://www.instagram.com/' WHERE order_code='TL-DEMO-0002' AND external_order_id IS NULL`);
+      await pool.query(`UPDATE orders SET source_platform='threads', external_order_id='TH-DEMO-1003', external_url='https://www.threads.net/' WHERE order_code='TL-DEMO-0003' AND external_order_id IS NULL`);
+      await pool.query(`UPDATE orders SET source_platform='facebook', external_order_id='FB-DEMO-1004', external_url='https://www.facebook.com/marketplace' WHERE order_code='TL-DEMO-0004' AND external_order_id IS NULL`);
+      await pool.query(`UPDATE orders SET source_platform='instagram', external_order_id='IG-DEMO-1005', external_url='https://www.instagram.com/' WHERE order_code='TL-DEMO-0005' AND external_order_id IS NULL`);
+      await pool.query(`UPDATE orders SET source_platform='threads', external_order_id='TH-DEMO-1006', external_url='https://www.threads.net/' WHERE order_code='TL-DEMO-0006' AND external_order_id IS NULL`);
+
+      await pool.query(`UPDATE products SET source_platform='facebook', external_url='https://www.facebook.com/marketplace' WHERE (name ILIKE '%headphone%' OR name ILIKE '%tai nghe%') AND external_url IS NULL`);
+      await pool.query(`UPDATE products SET source_platform='instagram', external_url='https://www.instagram.com/' WHERE name ILIKE '%keyboard%' AND external_url IS NULL`);
+      await pool.query(`UPDATE products SET source_platform='threads', external_url='https://www.threads.net/' WHERE name ILIKE '%mouse%' AND external_url IS NULL`);
+      await pool.query(`UPDATE products SET source_platform='facebook', external_url='https://www.facebook.com/marketplace' WHERE name ILIKE '%usb-c%' AND external_url IS NULL`);
+      await pool.query(`UPDATE products SET source_platform='instagram', external_url='https://www.instagram.com/' WHERE name ILIKE '%laptop stand%' AND external_url IS NULL`);
+      await pool.query(`UPDATE products SET source_platform='threads', external_url='https://www.threads.net/' WHERE name ILIKE '%desk lamp%' AND external_url IS NULL`);
+    })().catch((err) => {
+      schemaPromise = null;
       throw err;
     });
   }
-  return imageColumnPromise;
+  return schemaPromise;
 }
 
 async function buyerOverview(userId) {
-  await ensureProductImageColumn();
+  await ensureSchema();
   const [stats, orders, notifications, marketplace] = await Promise.all([
     pool.query(`SELECT COUNT(*)::int AS total_orders,
       COUNT(*) FILTER (WHERE order_status IN ('pending','awaiting_payment','payment_review','confirmed','processing','shipped','delivered'))::int AS active_orders,
@@ -46,15 +87,17 @@ async function buyerOverview(userId) {
       COALESCE(SUM(total_amount) FILTER (WHERE order_status IN ('completed','delivered')),0)::numeric(14,2) AS completed_spend
       FROM orders WHERE buyer_id=$1`, [userId]),
     pool.query(`SELECT o.id,o.order_code,o.total_amount,o.order_status,o.created_at,
+      o.source_platform,o.external_order_id,o.external_url,
       u.full_name AS seller_name,
       (SELECT string_agg(oi.product_name || ' × ' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id=o.id) AS items,
       (SELECT t.payment_status FROM transactions t WHERE t.order_id=o.id ORDER BY t.created_at DESC LIMIT 1) AS payment_status,
       (SELECT s.shipment_status FROM shipments s WHERE s.order_id=o.id LIMIT 1) AS shipment_status
       FROM orders o JOIN users u ON u.id=o.seller_id WHERE o.buyer_id=$1
-      ORDER BY o.created_at DESC LIMIT 12`, [userId]),
+      ORDER BY o.created_at DESC LIMIT 15`, [userId]),
     pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications
       WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId]),
     pool.query(`SELECT p.id,p.name,p.description,p.price,p.stock_quantity,p.seller_id,p.image_url,
+      p.source_platform,p.external_url,
       COALESCE(sp.shop_name, u.full_name) AS seller_name
       FROM products p
       JOIN users u ON u.id=p.seller_id
@@ -64,13 +107,14 @@ async function buyerOverview(userId) {
   ]);
   const productsWithImages = marketplace.rows.map((p) => ({
     ...p,
-    image_url: resolveProductImage(p.name, p.image_url)
+    image_url: resolveProductImage(p.name, p.image_url),
+    source_platform: normalizePlatform(p.source_platform)
   }));
   return { stats: stats.rows[0], orders: orders.rows, notifications: notifications.rows, marketplace: productsWithImages };
 }
 
 async function sellerOverview(userId) {
-  await ensureProductImageColumn();
+  await ensureSchema();
   const [stats, orders, products, notifications] = await Promise.all([
     pool.query(`SELECT
       (SELECT COUNT(*)::int FROM products WHERE seller_id=$1) AS total_products,
@@ -79,22 +123,25 @@ async function sellerOverview(userId) {
       (SELECT COUNT(*)::int FROM orders WHERE seller_id=$1 AND order_status IN ('pending','payment_review','confirmed','processing','shipped')) AS open_orders,
       (SELECT COALESCE(SUM(t.amount),0)::numeric(14,2) FROM transactions t JOIN orders o ON o.id=t.order_id WHERE o.seller_id=$1 AND t.payment_status='verified') AS verified_revenue`, [userId]),
     pool.query(`SELECT o.id,o.order_code,o.total_amount,o.order_status,o.created_at,
+      o.source_platform,o.external_order_id,o.external_url,
       u.full_name AS buyer_name,
       (SELECT t.payment_status FROM transactions t WHERE t.order_id=o.id ORDER BY t.created_at DESC LIMIT 1) AS payment_status,
       (SELECT string_agg(oi.product_name || ' × ' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id=o.id) AS items
       FROM orders o JOIN users u ON u.id=o.buyer_id WHERE o.seller_id=$1
-      ORDER BY o.created_at DESC LIMIT 12`, [userId]),
-    pool.query(`SELECT id,name,price,stock_quantity,status,image_url,created_at FROM products WHERE seller_id=$1 ORDER BY created_at DESC LIMIT 12`, [userId]),
+      ORDER BY o.created_at DESC LIMIT 15`, [userId]),
+    pool.query(`SELECT id,name,price,stock_quantity,status,image_url,source_platform,external_url,created_at FROM products WHERE seller_id=$1 ORDER BY created_at DESC LIMIT 15`, [userId]),
     pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId])
   ]);
   const productsWithImages = products.rows.map((p) => ({
     ...p,
-    image_url: resolveProductImage(p.name, p.image_url)
+    image_url: resolveProductImage(p.name, p.image_url),
+    source_platform: normalizePlatform(p.source_platform)
   }));
   return { stats: stats.rows[0], orders: orders.rows, products: productsWithImages, notifications: notifications.rows };
 }
 
 async function adminOverview() {
+  await ensureSchema();
   const [stats, queue, disputes, users, recentOrders] = await Promise.all([
     pool.query(`SELECT
       (SELECT COUNT(*)::int FROM users) AS total_users,
@@ -103,7 +150,8 @@ async function adminOverview() {
       (SELECT COUNT(*)::int FROM disputes WHERE dispute_status IN ('open','under_review')) AS open_disputes,
       (SELECT COALESCE(SUM(amount),0)::numeric(14,2) FROM transactions WHERE payment_status='verified') AS verified_volume`),
     pool.query(`SELECT t.id AS transaction_id,t.transaction_reference,t.amount,t.payment_method,t.payment_status,
-      o.order_code,o.order_status,b.full_name AS buyer_name,s.full_name AS seller_name,
+      o.order_code,o.order_status,o.source_platform,o.external_order_id,o.external_url,
+      b.full_name AS buyer_name,s.full_name AS seller_name,
       (SELECT v.verification_status FROM verifications v WHERE v.transaction_id=t.id ORDER BY v.created_at DESC LIMIT 1) AS latest_check,
       t.created_at FROM transactions t JOIN orders o ON o.id=t.order_id
       JOIN users b ON b.id=o.buyer_id JOIN users s ON s.id=o.seller_id
@@ -114,9 +162,11 @@ async function adminOverview() {
       JOIN users u ON u.id=d.created_by WHERE d.dispute_status IN ('open','under_review')
       ORDER BY d.created_at ASC LIMIT 8`),
     pool.query(`SELECT id,full_name,email,role,is_active,created_at FROM users ORDER BY created_at DESC LIMIT 8`),
-    pool.query(`SELECT o.order_code,o.total_amount,o.order_status,o.created_at,b.full_name AS buyer_name,s.full_name AS seller_name
+    pool.query(`SELECT o.order_code,o.total_amount,o.order_status,o.created_at,
+      o.source_platform,o.external_order_id,o.external_url,
+      b.full_name AS buyer_name,s.full_name AS seller_name
       FROM orders o JOIN users b ON b.id=o.buyer_id JOIN users s ON s.id=o.seller_id
-      ORDER BY o.created_at DESC LIMIT 10`)
+      ORDER BY o.created_at DESC LIMIT 12`)
   ]);
   return { stats: stats.rows[0], verificationQueue: queue.rows, disputes: disputes.rows, users: users.rows, recentOrders: recentOrders.rows };
 }
@@ -132,6 +182,7 @@ async function getOverview(req, res, next) {
 }
 
 async function createBuyerOrder(req, res, next) {
+  await ensureSchema();
   const { productId, quantity = 1, recipientName, phone, addressLine, city, note = '' } = req.body || {};
   const qty = Number(quantity);
   if (!productId || !Number.isInteger(qty) || qty < 1 || qty > 100) {
@@ -148,7 +199,7 @@ async function createBuyerOrder(req, res, next) {
   try {
     await client.query('BEGIN');
     const prodResult = await client.query(
-      'SELECT id, seller_id, name, price, stock_quantity, status FROM products WHERE id=$1 FOR UPDATE',
+      'SELECT id, seller_id, name, price, stock_quantity, status, source_platform, external_url FROM products WHERE id=$1 FOR UPDATE',
       [productId]
     );
     const product = prodResult.rows[0];
@@ -185,12 +236,15 @@ async function createBuyerOrder(req, res, next) {
     const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
     const orderCode = `TL-${stamp}`;
     const txRef = `TL-TXN-${stamp}`;
+    const platform = normalizePlatform(product.source_platform);
+    const extUrl = sanitizeUrl(product.external_url) || PLATFORM_DEFAULT_URL[platform] || null;
+    const extRef = PLATFORM_PREFIX[platform] ? `${PLATFORM_PREFIX[platform]}-${stamp.slice(-6)}` : null;
 
     const orderResult = await client.query(
-      `INSERT INTO orders(order_code, buyer_id, seller_id, shipping_address_id, subtotal, shipping_fee, total_amount, order_status)
-       VALUES($1, $2, $3, $4, $5, $6, $7, 'payment_review')
-       RETURNING id, order_code, total_amount, order_status, created_at`,
-      [orderCode, req.user.id, product.seller_id, addressId, subtotal, shippingFee, totalAmount]
+      `INSERT INTO orders(order_code, buyer_id, seller_id, shipping_address_id, subtotal, shipping_fee, total_amount, order_status, source_platform, external_order_id, external_url)
+       VALUES($1, $2, $3, $4, $5, $6, $7, 'payment_review', $8, $9, $10)
+       RETURNING id, order_code, total_amount, order_status, source_platform, external_order_id, external_url, created_at`,
+      [orderCode, req.user.id, product.seller_id, addressId, subtotal, shippingFee, totalAmount, platform, extRef, extUrl]
     );
     const order = orderResult.rows[0];
 
@@ -241,7 +295,7 @@ async function createBuyerOrder(req, res, next) {
     await client.query(
       `INSERT INTO audit_logs(actor_id, action, entity_type, entity_id, new_values)
        VALUES($1, 'order.create', 'order', $2, $3::jsonb)`,
-      [req.user.id, order.id, JSON.stringify({ orderCode, productId: product.id, quantity: qty, totalAmount })]
+      [req.user.id, order.id, JSON.stringify({ orderCode, productId: product.id, quantity: qty, totalAmount, sourcePlatform: platform })]
     );
 
     await client.query('COMMIT');
@@ -254,21 +308,129 @@ async function createBuyerOrder(req, res, next) {
   }
 }
 
+async function syncSocialOrder(req, res, next) {
+  await ensureSchema();
+  const platform = normalizePlatform(req.body?.platform, '');
+  if (!['facebook', 'instagram', 'threads'].includes(platform)) {
+    return res.status(400).json({ success: false, message: 'Platform must be Facebook, Instagram, or Threads.' });
+  }
+  const { productId, externalUrl = '', externalOrderId = '', note = '' } = req.body || {};
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const prodResult = productId
+      ? await client.query('SELECT id, seller_id, name, price, stock_quantity FROM products WHERE id=$1 LIMIT 1', [productId])
+      : await client.query("SELECT id, seller_id, name, price, stock_quantity FROM products WHERE status='active' ORDER BY created_at DESC LIMIT 1");
+    const product = prodResult.rows[0];
+    if (!product) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, message: 'No product available to link.' });
+    }
+    if (product.seller_id === req.user.id) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, message: 'Cannot link your own store listing as a buyer order.' });
+    }
+
+    const addrResult = await client.query(
+      `INSERT INTO addresses(user_id, recipient_name, phone, address_line, ward, district, city, country_code, is_default)
+       VALUES($1, $2, '0900000000', $3, '', '', 'Ha Noi', 'VN', FALSE) RETURNING id`,
+      [req.user.id, req.user.fullName.slice(0, 120), `Synced from ${platform} post/DM`]
+    );
+    const addressId = addrResult.rows[0].id;
+
+    const subtotal = Number(product.price);
+    const shippingFee = 30000;
+    const totalAmount = subtotal + shippingFee;
+    const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
+    const orderCode = `TL-${stamp}`;
+    const txRef = `TL-TXN-${stamp}`;
+    const cleanExtUrl = sanitizeUrl(externalUrl) || PLATFORM_DEFAULT_URL[platform];
+    const cleanExtId = (typeof externalOrderId === 'string' && externalOrderId.trim())
+      ? externalOrderId.trim().slice(0, 80)
+      : `${PLATFORM_PREFIX[platform]}-${stamp.slice(-6)}`;
+    const platformTitle = platform === 'facebook' ? 'Facebook' : platform === 'instagram' ? 'Instagram' : 'Threads';
+
+    const orderResult = await client.query(
+      `INSERT INTO orders(order_code, buyer_id, seller_id, shipping_address_id, subtotal, shipping_fee, total_amount, order_status, source_platform, external_order_id, external_url)
+       VALUES($1, $2, $3, $4, $5, $6, $7, 'payment_review', $8, $9, $10)
+       RETURNING id, order_code, total_amount, order_status, source_platform, external_order_id, external_url, created_at`,
+      [orderCode, req.user.id, product.seller_id, addressId, subtotal, shippingFee, totalAmount, platform, cleanExtId, cleanExtUrl]
+    );
+    const order = orderResult.rows[0];
+
+    await client.query(
+      `INSERT INTO order_address_snapshots(order_id, recipient_name, phone, address_line, ward, district, city, country_code)
+       VALUES($1, $2, '0900000000', $3, '', '', 'Ha Noi', 'VN')`,
+      [order.id, req.user.fullName.slice(0, 120), `Synced from ${platformTitle} (${cleanExtId})`]
+    );
+    await client.query(
+      `INSERT INTO order_items(order_id, product_id, product_name, unit_price, quantity, line_total)
+       VALUES($1, $2, $3, $4, 1, $4)`,
+      [order.id, product.id, product.name, product.price]
+    );
+    const txResult = await client.query(
+      `INSERT INTO transactions(order_id, transaction_reference, amount, payment_method, payment_status)
+       VALUES($1, $2, $3, 'bank_transfer', 'under_review') RETURNING id`,
+      [order.id, txRef, totalAmount]
+    );
+    const txId = txResult.rows[0].id;
+    await client.query(
+      `INSERT INTO payment_evidence(transaction_id, submitted_by, file_url, evidence_type)
+       VALUES($1, $2, $3, 'image')`,
+      [txId, req.user.id, cleanExtUrl]
+    );
+    const reasonText = note && String(note).trim()
+      ? `${platformTitle} sync (${cleanExtId}): ${String(note).trim().slice(0, 300)}`
+      : `Simulated ${platformTitle} link sync (${cleanExtId}); awaiting manual verification.`;
+    await client.query(
+      `INSERT INTO verifications(transaction_id, reviewer_id, verification_method, verification_status, reason)
+       VALUES($1, NULL, 'automated', 'needs_manual_review', $2)`,
+      [txId, reasonText]
+    );
+    await client.query(
+      `INSERT INTO notifications(user_id, title, message, notification_type, reference_type, reference_id)
+       VALUES($1, $2, $3, 'transaction', 'transaction', $4)`,
+      [req.user.id, `Synced from ${platformTitle}`, `Order ${orderCode} (ref ${cleanExtId}) has been imported and sent for verification.`, txId]
+    );
+    await client.query(
+      `INSERT INTO notifications(user_id, title, message, notification_type, reference_type, reference_id)
+       VALUES($1, $2, $3, 'order', 'order', $4)`,
+      [product.seller_id, `New ${platformTitle} order ${orderCode}`, `${req.user.fullName} linked ${product.name} from ${platformTitle} (${cleanExtId}).`, order.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs(actor_id, action, entity_type, entity_id, new_values)
+       VALUES($1, 'order.social_sync', 'order', $2, $3::jsonb)`,
+      [req.user.id, order.id, JSON.stringify({ orderCode, platform, externalOrderId: cleanExtId, externalUrl: cleanExtUrl })]
+    );
+
+    await client.query('COMMIT');
+    res.status(201).json({ success: true, message: `Synced ${platformTitle} order ${orderCode} (${cleanExtId})!`, order });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+}
+
 async function createProduct(req, res, next) {
   try {
-    await ensureProductImageColumn();
-    const { name, description = '', price, stockQuantity = 0, imageUrl = '' } = req.body || {};
+    await ensureSchema();
+    const { name, description = '', price, stockQuantity = 0, imageUrl = '', sourcePlatform = 'direct', externalUrl = '' } = req.body || {};
     const numericPrice = Number(price);
     const stock = Number(stockQuantity);
     if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 255 || !Number.isFinite(numericPrice) || numericPrice < 0 || !Number.isInteger(stock) || stock < 0) {
       return res.status(400).json({ success: false, message: 'Enter a valid product name, price and stock quantity.' });
     }
-    const finalImageUrl = sanitizeImageUrl(imageUrl) || null;
-    const result = await pool.query(`INSERT INTO products(seller_id,name,description,price,stock_quantity,status,image_url)
-      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,name,description,price,stock_quantity,status,image_url,created_at`,
-      [req.user.id, name.trim(), String(description).slice(0,4000), numericPrice, stock, stock > 0 ? 'active' : 'out_of_stock', finalImageUrl]);
+    const finalImageUrl = sanitizeUrl(imageUrl, true) || null;
+    const platform = normalizePlatform(sourcePlatform);
+    const finalExternalUrl = sanitizeUrl(externalUrl) || PLATFORM_DEFAULT_URL[platform] || null;
+
+    const result = await pool.query(`INSERT INTO products(seller_id,name,description,price,stock_quantity,status,image_url,source_platform,external_url)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,name,description,price,stock_quantity,status,image_url,source_platform,external_url,created_at`,
+      [req.user.id, name.trim(), String(description).slice(0,4000), numericPrice, stock, stock > 0 ? 'active' : 'out_of_stock', finalImageUrl, platform, finalExternalUrl]);
     await pool.query(`INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,new_values) VALUES($1,'product.create','product',$2,$3::jsonb)`,
-      [req.user.id, result.rows[0].id, JSON.stringify({ name: result.rows[0].name })]);
+      [req.user.id, result.rows[0].id, JSON.stringify({ name: result.rows[0].name, sourcePlatform: platform })]);
     const product = { ...result.rows[0], image_url: resolveProductImage(result.rows[0].name, result.rows[0].image_url) };
     res.status(201).json({ success: true, product });
   } catch (error) { next(error); }
@@ -276,8 +438,8 @@ async function createProduct(req, res, next) {
 
 async function updateProduct(req, res, next) {
   try {
-    await ensureProductImageColumn();
-    const { name, price, stockQuantity, status, imageUrl } = req.body || {};
+    await ensureSchema();
+    const { name, price, stockQuantity, status, imageUrl, sourcePlatform, externalUrl } = req.body || {};
     if (price !== undefined && (!Number.isFinite(Number(price)) || Number(price) < 0)) {
       return res.status(400).json({ success: false, message: 'Price must be a non-negative number.' });
     }
@@ -289,12 +451,15 @@ async function updateProduct(req, res, next) {
     }
     const result = await pool.query(`UPDATE products SET
       name=COALESCE($3,name), price=COALESCE($4,price), stock_quantity=COALESCE($5,stock_quantity),
-      status=COALESCE($6,status), image_url=COALESCE($7,image_url), updated_at=NOW()
+      status=COALESCE($6,status), image_url=COALESCE($7,image_url),
+      source_platform=COALESCE($8,source_platform), external_url=COALESCE($9,external_url), updated_at=NOW()
       WHERE id=$1 AND seller_id=$2
-      RETURNING id,name,price,stock_quantity,status,image_url`,
+      RETURNING id,name,price,stock_quantity,status,image_url,source_platform,external_url`,
       [req.params.id, req.user.id, typeof name === 'string' && name.trim() ? name.trim() : null,
        price === undefined ? null : Number(price), stockQuantity === undefined ? null : Number(stockQuantity),
-       status || null, imageUrl !== undefined ? (sanitizeImageUrl(imageUrl) || null) : null]);
+       status || null, imageUrl !== undefined ? (sanitizeUrl(imageUrl, true) || null) : null,
+       sourcePlatform !== undefined ? normalizePlatform(sourcePlatform) : null,
+       externalUrl !== undefined ? (sanitizeUrl(externalUrl) || null) : null]);
     if (!result.rowCount) return res.status(404).json({ success: false, message: 'Product not found.' });
     res.json({ success: true, product: { ...result.rows[0], image_url: resolveProductImage(result.rows[0].name, result.rows[0].image_url) } });
   } catch (error) { next(error); }
@@ -384,4 +549,4 @@ async function confirmDelivery(req, res, next) {
   } catch (error) { next(error); }
 }
 
-module.exports = { getOverview, createBuyerOrder, createProduct, updateProduct, updateSellerOrder, reviewTransaction, confirmDelivery };
+module.exports = { getOverview, createBuyerOrder, syncSocialOrder, createProduct, updateProduct, updateSellerOrder, reviewTransaction, confirmDelivery };

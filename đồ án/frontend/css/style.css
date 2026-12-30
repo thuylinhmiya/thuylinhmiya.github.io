@@ -407,3 +407,83 @@ td small { font-size: 12px; }
   .chat-widget { right: 12px; left: 12px; bottom: 76px; width: auto; height: 68dvh; border-radius: 20px; }
   .chat-input-row input { font-size: 16px; }
 }
+
+/* === Social platform badges & link sync panel (Facebook, Instagram, Threads) === */
+.platform-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.platform-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .2px;
+  white-space: nowrap;
+}
+.platform-badge.facebook { background: #e7f1ff; color: #145dbf; }
+.platform-badge.instagram { background: #fcebf3; color: #b4236c; }
+.platform-badge.threads { background: #ececef; color: #1f1f24; }
+.platform-badge.direct { background: #efe9f5; color: #4d3c6d; }
+.platform-ref { font-size: 11px; color: #8c8496; margin: 0; }
+.platform-link {
+  font-size: 12px;
+  font-weight: 700;
+  color: #635087;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.platform-link:hover { text-decoration: underline; }
+.product-seller-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #6c6378;
+  font-weight: 600;
+}
+.social-platform-info {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.platform-info-card {
+  background: #faf6ef;
+  border: 1px solid #ebe4da;
+  border-radius: 14px;
+  padding: 14px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.platform-info-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #7c7487;
+}
+.inline-form select {
+  border: 1px solid #e6dfd5;
+  border-radius: 10px;
+  background: #fff;
+  padding: 10px 11px;
+  font: 500 14px 'DM Sans', sans-serif;
+  color: #352c47;
+  outline: none;
+}
+.inline-form select:focus { border-color: #9584ac; box-shadow: 0 0 0 3px rgba(85, 70, 111, .08); }
+.sync-disclaimer {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8f8799;
+}
+@media (max-width: 760px) {
+  .social-platform-info { grid-template-columns: 1fr; }
+}

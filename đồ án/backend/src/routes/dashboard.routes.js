@@ -7,6 +7,7 @@ router.use(authenticateRequest);
 router.get('/overview', controller.getOverview);
 router.post('/chat', chatController.askAssistant);
 router.post('/orders', requireRole('buyer'), controller.createBuyerOrder);
+router.post('/orders/sync', requireRole('buyer'), controller.syncSocialOrder);
 router.post('/products', requireRole('seller'), controller.createProduct);
 router.patch('/products/:id', requireRole('seller'), controller.updateProduct);
 router.patch('/orders/:id/status', requireRole('seller'), controller.updateSellerOrder);
