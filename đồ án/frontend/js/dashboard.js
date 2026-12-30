@@ -244,12 +244,6 @@ async function refresh() {
   document.querySelector('#dashboardContent').innerHTML = renderSection(state.view);
 }
 
-setInterval(() => {
-  const activeTag = document.activeElement?.tagName;
-  const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
-  const modalOpen = document.querySelector('#orderModal')?.classList.contains('open');
-  if (!document.hidden && state.role && !isTyping && !modalOpen) refresh().catch(() => {});
-}, 6000);
 
 document.addEventListener('click', async (event) => {
   const nav = event.target.closest('[data-view]');
