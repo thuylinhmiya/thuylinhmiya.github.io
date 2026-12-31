@@ -80,7 +80,7 @@ async function run() {
       adminAddrId = resAdminAddr.rows[0].id;
     }
 
-    // Remove the 4 extra demo user accounts while preserving all order/product display names
+    // Remove the 4 extra demo user accounts while preserving display names on remaining orders/products
     const extraEmails = [
       'kiet.buyer@trustledger.local',
       'han.buyer@trustledger.local',
@@ -94,6 +94,25 @@ async function run() {
     if (extraUsersRes.rowCount > 0) {
       const extraByEmail = Object.fromEntries(extraUsersRes.rows.map((r) => [r.email, r.id]));
       const extraIds = extraUsersRes.rows.map((r) => r.id);
+
+      // Delete orders that only existed between two removed demo accounts to avoid chk_buyer_seller violation
+      const bothExtraOrders = await client.query(
+        'SELECT id FROM orders WHERE buyer_id = ANY($1) AND seller_id = ANY($2)',
+        [extraIds, extraIds]
+      );
+      if (bothExtraOrders.rowCount > 0) {
+        const delOrderIds = bothExtraOrders.rows.map((r) => r.id);
+        await client.query('DELETE FROM shipment_events WHERE shipment_id IN (SELECT id FROM shipments WHERE order_id = ANY($1))', [delOrderIds]);
+        await client.query('DELETE FROM shipments WHERE order_id = ANY($1)', [delOrderIds]);
+        await client.query('DELETE FROM verification_checks WHERE transaction_id IN (SELECT id FROM transactions WHERE order_id = ANY($1))', [delOrderIds]);
+        await client.query('DELETE FROM verifications WHERE transaction_id IN (SELECT id FROM transactions WHERE order_id = ANY($1))', [delOrderIds]);
+        await client.query('DELETE FROM payment_evidence WHERE transaction_id IN (SELECT id FROM transactions WHERE order_id = ANY($1))', [delOrderIds]);
+        await client.query('DELETE FROM transactions WHERE order_id = ANY($1)', [delOrderIds]);
+        await client.query('DELETE FROM order_items WHERE order_id = ANY($1)', [delOrderIds]);
+        await client.query('DELETE FROM order_address_snapshots WHERE order_id = ANY($1)', [delOrderIds]);
+        await client.query('DELETE FROM disputes WHERE order_id = ANY($1)', [delOrderIds]);
+        await client.query('DELETE FROM orders WHERE id = ANY($1)', [delOrderIds]);
+      }
 
       if (extraByEmail['vy.beauty@trustledger.local']) {
         const vyId = extraByEmail['vy.beauty@trustledger.local'];
@@ -137,6 +156,8 @@ async function run() {
         [adminAddrId, extraIds]
       );
       await client.query('UPDATE payment_evidence SET submitted_by=$1 WHERE submitted_by = ANY($2)', [ids.admin, extraIds]);
+      await client.query('UPDATE disputes SET created_by=$1 WHERE created_by = ANY($2)', [ids.admin, extraIds]);
+      await client.query('UPDATE verifications SET reviewer_id=NULL WHERE reviewer_id = ANY($1)', [extraIds]);
       await client.query('UPDATE audit_logs SET actor_id=$1 WHERE actor_id = ANY($2)', [ids.admin, extraIds]);
       await client.query('DELETE FROM notifications WHERE user_id = ANY($1)', [extraIds]);
       await client.query('DELETE FROM user_sessions WHERE user_id = ANY($1)', [extraIds]);

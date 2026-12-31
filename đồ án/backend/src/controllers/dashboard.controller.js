@@ -56,11 +56,11 @@ function ensureSchema() {
       await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS image_url TEXT');
       await pool.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT 'direct'");
       await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS external_url TEXT');
+      await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS display_seller_name TEXT');
       await pool.query("ALTER TABLE orders ADD COLUMN IF NOT EXISTS source_platform TEXT NOT NULL DEFAULT 'direct'");
       await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_order_id TEXT');
       await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_url TEXT');
       await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_seller_name TEXT');
-      await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS display_seller_name TEXT');
       await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_buyer_name TEXT');
     })().catch((err) => {
       schemaPromise = null;
@@ -143,7 +143,8 @@ async function adminOverview() {
       (SELECT COALESCE(SUM(amount),0)::numeric(14,2) FROM transactions WHERE payment_status='verified') AS verified_volume`),
     pool.query(`SELECT t.id AS transaction_id,t.transaction_reference,t.amount,t.payment_method,t.payment_status,
       o.order_code,o.order_status,o.source_platform,o.external_order_id,o.external_url,
-      COALESCE(NULLIF(o.external_buyer_name, ''), b.full_name) AS buyer_name, COALESCE(NULLIF(o.external_seller_name, ''), s.full_name) AS seller_name,
+      COALESCE(NULLIF(o.external_buyer_name, ''), b.full_name) AS buyer_name,
+      COALESCE(NULLIF(o.external_seller_name, ''), s.full_name) AS seller_name,
       (SELECT v.verification_status FROM verifications v WHERE v.transaction_id=t.id ORDER BY v.created_at DESC LIMIT 1) AS latest_check,
       t.created_at FROM transactions t JOIN orders o ON o.id=t.order_id
       JOIN users b ON b.id=o.buyer_id JOIN users s ON s.id=o.seller_id
@@ -153,12 +154,13 @@ async function adminOverview() {
       u.full_name AS opened_by FROM disputes d JOIN orders o ON o.id=d.order_id
       JOIN users u ON u.id=d.created_by WHERE d.dispute_status IN ('open','under_review')
       ORDER BY d.created_at ASC LIMIT 8`),
-    pool.query(`SELECT id,full_name,email,role,is_active,created_at FROM users ORDER BY created_at DESC LIMIT 8`),
+    pool.query(`SELECT id,full_name,email,role,is_active,created_at FROM users ORDER BY created_at DESC LIMIT 12`),
     pool.query(`SELECT o.order_code,o.total_amount,o.order_status,o.created_at,
       o.source_platform,o.external_order_id,o.external_url,
-      b.full_name AS buyer_name, COALESCE(NULLIF(o.external_seller_name, ''), s.full_name) AS seller_name
+      COALESCE(NULLIF(o.external_buyer_name, ''), b.full_name) AS buyer_name,
+      COALESCE(NULLIF(o.external_seller_name, ''), s.full_name) AS seller_name
       FROM orders o JOIN users b ON b.id=o.buyer_id JOIN users s ON s.id=o.seller_id
-      ORDER BY o.created_at DESC LIMIT 15`)
+      ORDER BY o.created_at DESC LIMIT 16`)
   ]);
   return { stats: stats.rows[0], verificationQueue: queue.rows, disputes: disputes.rows, users: users.rows, recentOrders: recentOrders.rows };
 }
