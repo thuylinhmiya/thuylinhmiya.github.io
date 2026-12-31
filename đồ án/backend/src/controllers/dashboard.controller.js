@@ -439,6 +439,79 @@ async function syncSocialOrder(req, res, next) {
   }
 }
 
+async function resubmitPayment(req, res, next) {
+  const { paymentMethod = 'bank_transfer', reference = '', proofUrl = '', note = '' } = req.body || {};
+  const cleanRef = typeof reference === 'string' ? reference.trim().slice(0, 120) : '';
+  const method = ['bank_transfer', 'e_wallet'].includes(paymentMethod) ? paymentMethod : 'bank_transfer';
+  const cleanProof = sanitizeUrl(proofUrl) || 'https://example.invalid/updated-payment-proof.png';
+  if (cleanRef.length < 2) {
+    return res.status(400).json({ success: false, message: 'Please enter your transfer or receipt reference.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const orderRes = await client.query(
+      'SELECT id, seller_id, order_code, total_amount, order_status FROM orders WHERE id=$1 AND buyer_id=$2 FOR UPDATE',
+      [req.params.id, req.user.id]
+    );
+    const order = orderRes.rows[0];
+    if (!order) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, message: 'Order not found.' });
+    }
+    if (order.order_status !== 'awaiting_payment') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, message: 'This order is not awaiting payment.' });
+    }
+
+    const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
+    const txRef = `TL-TXN-${stamp}`;
+    const txRes = await client.query(
+      `INSERT INTO transactions(order_id, transaction_reference, amount, payment_method, provider_reference, payment_status)
+       VALUES($1, $2, $3, $4, $5, 'under_review') RETURNING id`,
+      [order.id, txRef, order.total_amount, method, cleanRef]
+    );
+    const txId = txRes.rows[0].id;
+
+    await client.query(
+      `INSERT INTO payment_evidence(transaction_id, submitted_by, file_url, evidence_type)
+       VALUES($1, $2, $3, 'image')`,
+      [txId, req.user.id, cleanProof]
+    );
+
+    const reasonText = note && String(note).trim()
+      ? `Resubmitted (${cleanRef}): ${String(note).trim().slice(0, 300)}`
+      : `Resubmitted payment reference (${cleanRef}); awaiting administrator review.`;
+    await client.query(
+      `INSERT INTO verifications(transaction_id, reviewer_id, verification_method, verification_status, reason)
+       VALUES($1, NULL, 'automated', 'needs_manual_review', $2)`,
+      [txId, reasonText]
+    );
+
+    await client.query("UPDATE orders SET order_status='payment_review', updated_at=NOW() WHERE id=$1", [order.id]);
+
+    await client.query(
+      `INSERT INTO notifications(user_id, title, message, notification_type, reference_type, reference_id)
+       VALUES($1, $2, $3, 'transaction', 'transaction', $4)`,
+      [req.user.id, `Payment resubmitted: ${order.order_code}`, `Updated payment (${cleanRef}) has been sent for review.`, txId]
+    );
+    await client.query(
+      `INSERT INTO audit_logs(actor_id, action, entity_type, entity_id, new_values)
+       VALUES($1, 'payment.resubmit', 'transaction', $2, $3::jsonb)`,
+      [req.user.id, txId, JSON.stringify({ orderId: order.id, reference: cleanRef, method })]
+    );
+
+    await client.query('COMMIT');
+    res.status(201).json({ success: true, message: `Updated payment submitted for ${order.order_code}.` });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+}
+
 async function createProduct(req, res, next) {
   try {
     await ensureSchema();
@@ -703,4 +776,4 @@ async function resolveDispute(req, res, next) {
   }
 }
 
-module.exports = { getOverview, createBuyerOrder, syncSocialOrder, createDispute, resolveDispute, createProduct, updateProduct, updateSellerOrder, reviewTransaction, confirmDelivery };
+module.exports = { getOverview, createBuyerOrder, syncSocialOrder, resubmitPayment, createDispute, resolveDispute, createProduct, updateProduct, updateSellerOrder, reviewTransaction, confirmDelivery };

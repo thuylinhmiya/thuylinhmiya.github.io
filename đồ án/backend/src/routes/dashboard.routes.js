@@ -8,6 +8,7 @@ router.get('/overview', controller.getOverview);
 router.post('/chat', chatController.askAssistant);
 router.post('/orders', requireRole('buyer'), controller.createBuyerOrder);
 router.post('/orders/sync', requireRole('buyer'), controller.syncSocialOrder);
+router.post('/orders/:id/resubmit-payment', requireRole('buyer'), controller.resubmitPayment);
 router.post('/orders/:id/dispute', requireRole('buyer'), controller.createDispute);
 router.post('/products', requireRole('seller'), controller.createProduct);
 router.patch('/products/:id', requireRole('seller'), controller.updateProduct);

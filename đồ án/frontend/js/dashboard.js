@@ -97,6 +97,9 @@ function socialSyncPanel() {
 
 function buyerOrderActions(o) {
   const btns = [];
+  if (o.order_status === 'awaiting_payment') {
+    btns.push(`<button class="table-action" data-action="resubmit-payment" data-id="${o.id}" data-code="${escapeHtml(o.order_code)}" data-total="${escapeHtml(o.total_amount)}">Resubmit payment</button>`);
+  }
   if (o.order_status === 'delivered') {
     btns.push(`<button class="table-action approve" data-action="confirm-delivery" data-id="${o.id}">Confirm received</button>`);
   }
@@ -324,6 +327,75 @@ function openDisputeModal(orderId, orderCode) {
   document.querySelector('#disputeModal').classList.add('open');
 }
 
+function ensureResubmitModal() {
+  if (document.querySelector('#resubmitModal')) return;
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal-backdrop" id="resubmitModal" aria-hidden="true">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div><h2>Resubmit payment</h2><p id="resubmitModalSub" class="panel-sub"></p></div>
+          <button type="button" class="modal-close" id="closeResubmitModal" aria-label="Close">✕</button>
+        </div>
+        <form id="resubmitForm" class="inline-form">
+          <input type="hidden" id="resubmitOrderId">
+          <label>Payment method
+            <select name="paymentMethod" required>
+              <option value="bank_transfer">Bank transfer</option>
+              <option value="e_wallet">E-Wallet (MoMo / ZaloPay)</option>
+            </select>
+          </label>
+          <label>Transfer / receipt reference
+            <input name="reference" required minlength="2" maxlength="120" placeholder="e.g. VCB 8842910">
+          </label>
+          <label>Payment proof URL (optional)
+            <input name="proofUrl" type="url" placeholder="https://...">
+          </label>
+          <label>Note for reviewer (optional)
+            <input name="note" maxlength="300" placeholder="e.g. Re-uploaded transfer details">
+          </label>
+          <button class="primary-button" type="submit">Submit updated payment <span>↗</span></button>
+        </form>
+      </div>
+    </div>
+  `);
+  const closeIt = () => document.querySelector('#resubmitModal')?.classList.remove('open');
+  document.querySelector('#closeResubmitModal').addEventListener('click', closeIt);
+  document.querySelector('#resubmitModal').addEventListener('click', (e) => { if (e.target.id === 'resubmitModal') closeIt(); });
+  document.querySelector('#resubmitForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const orderId = document.querySelector('#resubmitOrderId').value;
+    const form = new FormData(event.target);
+    const btn = event.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      const res = await dashboardApi(`/api/dashboard/orders/${orderId}/resubmit-payment`, {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentMethod: form.get('paymentMethod'),
+          reference: form.get('reference'),
+          proofUrl: form.get('proofUrl'),
+          note: form.get('note')
+        })
+      });
+      closeIt();
+      event.target.reset();
+      toast(res.message || 'Payment resubmitted.');
+      await refresh();
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function openResubmitModal(orderId, orderCode, totalAmount) {
+  ensureResubmitModal();
+  document.querySelector('#resubmitOrderId').value = orderId;
+  document.querySelector('#resubmitModalSub').textContent = `Order ${orderCode} · Amount due: ${money(totalAmount)}`;
+  document.querySelector('#resubmitModal').classList.add('open');
+}
+
 async function loadDashboard() {
   try {
     const { user, role, data } = await dashboardApi('/api/dashboard/overview');
@@ -353,7 +425,9 @@ async function refresh(silent = false) {
 setInterval(() => {
   const activeTag = document.activeElement?.tagName;
   const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
-  const modalOpen = document.querySelector('#orderModal')?.classList.contains('open') || document.querySelector('#disputeModal')?.classList.contains('open');
+  const modalOpen = document.querySelector('#orderModal')?.classList.contains('open')
+    || document.querySelector('#disputeModal')?.classList.contains('open')
+    || document.querySelector('#resubmitModal')?.classList.contains('open');
   if (!document.hidden && state.role && !isTyping && !modalOpen) refresh(true).catch(() => {});
 }, 15000);
 
@@ -369,6 +443,10 @@ document.addEventListener('click', async (event) => {
   }
   if (action.dataset.action === 'open-dispute') {
     openDisputeModal(action.dataset.id, action.dataset.code || '');
+    return;
+  }
+  if (action.dataset.action === 'resubmit-payment') {
+    openResubmitModal(action.dataset.id, action.dataset.code || '', action.dataset.total || 0);
     return;
   }
   action.disabled = true;
