@@ -369,3 +369,30 @@ loadDashboard();
 
 const logoutButton = document.querySelector('#logoutButton');
 logoutButton?.addEventListener('click', async () => { logoutButton.disabled = true; try { await dashboardApi('/api/auth/logout', { method: 'POST', body: '{}' }); } finally { window.location.href = '/'; } });
+
+const THEME_KEY = 'tl_theme';
+const applyTheme = (theme) => {
+  const isDark = theme === 'dark';
+  document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+  const btn = document.querySelector('#themeToggle');
+  if (btn) {
+    btn.textContent = isDark ? '☀ Light' : '☾ Dark';
+    btn.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
+  }
+};
+const savedTheme = localStorage.getItem(THEME_KEY) || 'light';
+applyTheme(savedTheme);
+const topActions = document.querySelector('.top-actions');
+if (topActions && !document.querySelector('#themeToggle')) {
+  const themeBtn = document.createElement('button');
+  themeBtn.type = 'button';
+  themeBtn.id = 'themeToggle';
+  themeBtn.className = 'theme-toggle';
+  topActions.insertBefore(themeBtn, document.querySelector('#logoutButton'));
+  applyTheme(savedTheme);
+  themeBtn.addEventListener('click', () => {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    localStorage.setItem(THEME_KEY, next);
+    applyTheme(next);
+  });
+}
