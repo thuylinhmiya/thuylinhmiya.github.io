@@ -35,7 +35,7 @@ function renderNav() {
   document.querySelector('#sideNav').innerHTML = (navItems[state.role] || []).map(([key, icon, label]) => `<a href="#${key}" data-view="${key}" class="${state.view === key ? 'active' : ''}"><span class="nav-icon">${icon}</span>${label}</a>`).join('');
 }
 function statCard(label, value, foot, icon, accent = '') { return `<article class="stat-card ${accent}"><div class="stat-top">${label}<span class="stat-icon">${icon}</span></div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></article>`; }
-function table(headers, rows, empty = 'No records found yet.') { return `<div class="table-scroll"><table><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${headers.length}"><div class="empty-state compact">${empty}</div></td></tr>`}</tbody></table></div>`; }
+function table(headers, rows, empty = 'No records found yet.', tableClass = '') { return `<div class="table-scroll"><table class="${tableClass}"><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${headers.length}"><div class="empty-state compact">${empty}</div></td></tr>`}</tbody></table></div>`; }
 function badge(value) { return `<span class="status-badge ${statusClass(value)}">${escapeHtml(titleCase(value))}</span>`; }
 function panel(title, subtitle, content, action = '') { return `<section class="panel fade-in-panel"><div class="panel-head"><div><h2>${title}</h2><div class="panel-sub">${subtitle}</div></div>${action}</div>${content}</section>`; }
 function notificationList(items = []) { return items.length ? `<div class="notification-list">${items.map(n => `<article class="notification-row"><span class="notification-dot ${n.is_read ? 'read' : ''}"></span><div><strong>${escapeHtml(n.title)}</strong><p>${escapeHtml(n.message)}</p><small>${date(n.created_at)}</small></div></article>`).join('')}</div>` : '<div class="empty-state compact">You are all caught up. New notifications will appear here.</div>'; }
@@ -55,7 +55,7 @@ function socialSyncPanel(products = []) {
   const options = products.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} — ${money(p.price)}</option>`).join('');
   return panel(
     'Link social order (Threads · Instagram · Facebook)',
-    'Demo adapter simulating social post/DM order import into PostgreSQL',
+    'Import an order you agreed on via Facebook, Instagram, or Threads into TrustLedger',
     `<div class="social-platform-info">
       <div class="platform-info-card"><span class="platform-badge facebook">Facebook</span><p>Marketplace listings, fanpage posts &amp; Messenger DM orders.</p></div>
       <div class="platform-info-card"><span class="platform-badge instagram">Instagram</span><p>Reels, Stories &amp; shop DM order references.</p></div>
@@ -96,13 +96,29 @@ function buyerView(data) {
   ${shopGrid((data.marketplace || []).slice(0, 6))}
   <div class="section-heading"><div><h2>Purchase journey</h2><p>Each order moves through clear, traceable stages.</p></div></div><div class="journey-grid"><div class="journey-card"><span>01</span><strong>Link or order</strong><small>Buy directly or import a listing from Facebook, Instagram, or Threads.</small></div><div class="journey-card"><span>02</span><strong>Verification</strong><small>Automated checks and manual review when needed.</small></div><div class="journey-card"><span>03</span><strong>Delivery</strong><small>Follow shipment updates until your order arrives.</small></div></div>`;
 }
+
+function sellerStatsHtml(s) {
+  return `<section class="stat-grid">${statCard('Products', s.total_products, `${s.active_products} currently active`, '◇')}${statCard('Total orders', s.total_orders, 'Orders received by your store', '▤')}${statCard('Open orders', s.open_orders, 'Require attention or processing', '◷')}${statCard('Verified revenue', money(s.verified_revenue), 'Payments marked verified', '↗', 'sand-card')}</section>`;
+}
+
+function sellerProductRow(p) {
+  return `<tr>
+    <td><div class="table-product-cell"><img class="table-thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy"><div><strong>${escapeHtml(p.name)}</strong><small>Added ${date(p.created_at)}</small></div></div></td>
+    <td data-label="Platform">${platformBadge(p.source_platform, p.external_url)}</td>
+    <td data-label="Price">${money(p.price)}</td>
+    <td data-label="Stock">${p.stock_quantity}</td>
+    <td data-label="Status">${badge(p.status)}</td>
+    <td data-label="Action"><button class="table-action" data-action="toggle-stock" data-id="${p.id}" data-stock="${p.stock_quantity}">${p.stock_quantity > 0 ? 'Set out of stock' : 'Restock'}</button></td>
+  </tr>`;
+}
+
 function sellerView(data) {
   const s = data.stats;
   const orderRows = data.orders.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${date(o.created_at)}</small></td><td>${platformBadge(o.source_platform, o.external_url, o.external_order_id)}</td><td>${escapeHtml(o.buyer_name)}</td><td>${escapeHtml(o.items || '—')}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || 'pending')}</td><td>${badge(o.order_status)}</td><td>${o.order_status === 'confirmed' ? `<button class="table-action" data-action="order-processing" data-id="${o.id}">Start processing</button>` : o.order_status === 'processing' ? `<button class="table-action" data-action="order-shipped" data-id="${o.id}">Mark shipped</button>` : o.order_status === 'shipped' ? `<button class="table-action approve" data-action="order-delivered" data-id="${o.id}">Mark delivered</button>` : '—'}</td></tr>`).join('');
-  const productRows = data.products.map(p => `<tr><td><div class="table-product-cell"><img class="table-thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy"><div><strong>${escapeHtml(p.name)}</strong><small>Added ${date(p.created_at)}</small></div></div></td><td>${platformBadge(p.source_platform, p.external_url)}</td><td>${money(p.price)}</td><td>${p.stock_quantity}</td><td>${badge(p.status)}</td><td><button class="table-action" data-action="toggle-stock" data-id="${p.id}" data-stock="${p.stock_quantity}">${p.stock_quantity > 0 ? 'Set out of stock' : 'Restock'}</button></td></tr>`).join('');
-  return `<section class="stat-grid">${statCard('Products', s.total_products, `${s.active_products} currently active`, '◇')}${statCard('Total orders', s.total_orders, 'Orders received by your store', '▤')}${statCard('Open orders', s.open_orders, 'Require attention or processing', '◷')}${statCard('Verified revenue', money(s.verified_revenue), 'Payments marked verified', '↗', 'sand-card')}</section>
+  const productRows = data.products.map(sellerProductRow).join('');
+  return `${sellerStatsHtml(s)}
   <div class="content-grid dashboard-content-grid">${panel('Incoming orders','Orders from direct store, Facebook, Instagram & Threads',table(['Order','Platform','Buyer','Items','Total','Payment','Order status','Next step'],orderRows,'New orders will appear here.'),'<a class="text-link" href="#orders" data-view="orders">All orders ↗</a>')}${panel('Add a product','Publish an item and link its social post',`<form id="productForm" class="inline-form"><label>Product name<input name="name" required minlength="2" maxlength="255" placeholder="e.g. Wireless headphones"></label><label>Source platform<select name="sourcePlatform"><option value="direct">Direct (TrustLedger)</option><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="threads">Threads</option></select></label><label>Social post URL (optional)<input name="externalUrl" type="url" placeholder="https://www.instagram.com/p/..."></label><label>Price (VND)<input name="price" type="number" min="0" step="1" required placeholder="590000"></label><label>Stock quantity<input name="stockQuantity" type="number" min="0" step="1" value="10" required></label><label>Product image URL (optional)<input name="imageUrl" type="url" placeholder="https://images.unsplash.com/..."></label><label>Description<textarea name="description" rows="2" placeholder="Product details"></textarea></label><button class="primary-button" type="submit">Create product <span>↗</span></button></form>`)}</div>
-  ${panel('Product catalogue','Manage availability, stock and linked platforms',table(['Product','Platform','Price','Stock','Status','Action'],productRows,'Your catalogue is empty. Add your first product above.'))}`;
+  ${panel('Product catalogue','Manage availability, stock and linked platforms',table(['Product','Platform','Price','Stock','Status','Action'],productRows,'Your catalogue is empty. Add your first product above.','mobile-cards'))}`;
 }
 function adminView(data) {
   const s = data.stats;
@@ -124,7 +140,10 @@ function renderSection(view) {
     const rows = list.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${escapeHtml(o.items || date(o.created_at))}</small></td><td>${platformBadge(o.source_platform, o.external_url, o.external_order_id)}</td><td>${escapeHtml(o.buyer_name || o.seller_name || '')}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || '—')}</td><td>${badge(o.order_status)}</td></tr>`).join('');
     return panel(state.role === 'buyer' ? 'My orders' : state.role === 'seller' ? 'Store orders' : 'All orders','Cross-platform order records loaded from PostgreSQL',table(['Order','Platform','Other party','Total','Payment','Order status'],rows,'No orders available.'));
   }
-  if (view === 'products' && state.role === 'seller') return sellerView(d).split('</section>')[0] + panel('Product catalogue','Current products and social links',table(['Product','Platform','Price','Stock','Status'],d.products.map(p=>`<tr><td><div class="table-product-cell"><img class="table-thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy"><strong>${escapeHtml(p.name)}</strong></div></td><td>${platformBadge(p.source_platform, p.external_url)}</td><td>${money(p.price)}</td><td>${p.stock_quantity}</td><td>${badge(p.status)}</td></tr>`).join('')));
+  if (view === 'products' && state.role === 'seller') {
+    const productRows = d.products.map(sellerProductRow).join('');
+    return sellerStatsHtml(d.stats) + panel('Product catalogue','Current products and social links',table(['Product','Platform','Price','Stock','Status','Action'],productRows,'Your catalogue is empty. Add your first product in Overview.','mobile-cards'));
+  }
   if (view === 'notifications' && state.role !== 'admin') return panel('Notifications','Recent account updates',notificationList(d.notifications));
   if (view === 'verifications' && state.role === 'admin') return panel('Verification queue','Manual review actions are recorded in the audit log',table(['Transaction','Platform','Buyer','Seller','Amount','Status','Decision'],d.verificationQueue.map(t=>`<tr><td>${escapeHtml(t.transaction_reference)}<small>${escapeHtml(t.order_code)}</small></td><td>${platformBadge(t.source_platform, t.external_url, t.external_order_id)}</td><td>${escapeHtml(t.buyer_name)}</td><td>${escapeHtml(t.seller_name)}</td><td>${money(t.amount)}</td><td>${badge(t.payment_status)}</td><td><div class="action-group"><button class="table-action approve" data-action="verify" data-id="${t.transaction_id}" data-decision="verified">Approve</button><button class="table-action reject" data-action="verify" data-id="${t.transaction_id}" data-decision="rejected">Reject</button></div></td></tr>`).join('')));
   if (view === 'disputes' && state.role === 'admin') return panel('Dispute management','Open and in-review cases',table(['Order','Opened by','Reason','Status'],d.disputes.map(x=>`<tr><td>${escapeHtml(x.order_code)}</td><td>${escapeHtml(x.opened_by)}</td><td>${escapeHtml(x.reason)}</td><td>${badge(x.dispute_status)}</td></tr>`).join('')));
@@ -244,6 +263,12 @@ async function refresh() {
   document.querySelector('#dashboardContent').innerHTML = renderSection(state.view);
 }
 
+setInterval(() => {
+  const activeTag = document.activeElement?.tagName;
+  const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+  const modalOpen = document.querySelector('#orderModal')?.classList.contains('open');
+  if (!document.hidden && state.role && !isTyping && !modalOpen) refresh().catch(() => {});
+}, 6000);
 
 document.addEventListener('click', async (event) => {
   const nav = event.target.closest('[data-view]');
