@@ -340,7 +340,31 @@ document.addEventListener('submit', async (event) => {
     } catch (error) { toast(error.message, 'error'); button.disabled = false; }
   }
 });
-document.querySelector('#mobileMenu')?.addEventListener('click', () => document.querySelector('#sidebar').classList.toggle('open'));
+
+const sidebarEl = document.querySelector('#sidebar');
+const mobileMenuBtn = document.querySelector('#mobileMenu');
+const backdropEl = document.createElement('div');
+backdropEl.className = 'sidebar-backdrop';
+document.body.appendChild(backdropEl);
+const setSidebarOpen = (open) => {
+  sidebarEl?.classList.toggle('open', open);
+  backdropEl.classList.toggle('open', open);
+};
+mobileMenuBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setSidebarOpen(!sidebarEl?.classList.contains('open'));
+});
+backdropEl.addEventListener('click', () => setSidebarOpen(false));
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#sidebar [data-view]')) {
+    setSidebarOpen(false);
+    return;
+  }
+  if (!sidebarEl?.classList.contains('open')) return;
+  if (!e.target.closest('#sidebar') && !e.target.closest('#mobileMenu')) {
+    setSidebarOpen(false);
+  }
+});
 loadDashboard();
 
 const logoutButton = document.querySelector('#logoutButton');
