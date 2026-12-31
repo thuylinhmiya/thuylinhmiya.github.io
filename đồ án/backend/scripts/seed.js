@@ -82,7 +82,7 @@ async function run() {
     const addressIds = {};
     for (const [key, addr] of Object.entries(buyerAddresses)) {
       const existingAddr = await client.query(
-        `SELECT id FROM addresses WHERE user_id=$1 AND address_line=$2 LIMIT 1`,
+        'SELECT id FROM addresses WHERE user_id=$1 AND address_line=$2 LIMIT 1',
         [ids[key], addr.line]
       );
       if (existingAddr.rows[0]?.id) {
@@ -166,6 +166,7 @@ async function run() {
       { code: 'TL-DEMO-0018', buyer: 'kiet', prod: 'polo', qty: 1, fee: 25000, status: 'completed', payment: 'verified', ref: 'TL-TXN-DEMO-0018', extId: 'FB-DEMO-6018' }
     ];
 
+    const createdOrderIds = {};
     for (const item of demoOrders) {
       const p = productRecords[item.prod];
       const buyerId = ids[item.buyer];
@@ -186,17 +187,22 @@ async function run() {
         const existing = await client.query('SELECT id FROM orders WHERE order_code=$1', [item.code]);
         orderId = existing.rows[0].id;
       }
+      createdOrderIds[item.code] = orderId;
 
       await client.query(
         `INSERT INTO order_address_snapshots(order_id,recipient_name,phone,address_line,ward,district,city,country_code)
          VALUES($1,$2,$3,$4,$5,$6,$7,'VN') ON CONFLICT(order_id) DO NOTHING`,
         [orderId, addr.name, addr.phone, addr.line, addr.ward, addr.district, addr.city]
       );
-      await client.query(
-        `INSERT INTO order_items(order_id,product_id,product_name,unit_price,quantity,line_total)
-         SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS(SELECT 1 FROM order_items WHERE order_id=$1)`,
-        [orderId, p.id, p.name, p.price, item.qty, subtotal]
-      );
+
+      const hasOrderItem = await client.query('SELECT 1 FROM order_items WHERE order_id=$1 LIMIT 1', [orderId]);
+      if (!hasOrderItem.rowCount) {
+        await client.query(
+          `INSERT INTO order_items(order_id,product_id,product_name,unit_price,quantity,line_total)
+           VALUES($1,$2,$3,$4,$5,$6)`,
+          [orderId, p.id, p.name, p.price, item.qty, subtotal]
+        );
+      }
 
       const paidAt = item.payment === 'verified' ? new Date() : null;
       const txRes = await client.query(
@@ -210,24 +216,29 @@ async function run() {
         txId = (await client.query('SELECT id FROM transactions WHERE transaction_reference=$1', [item.ref])).rows[0].id;
       }
 
-      await client.query(
-        `INSERT INTO payment_evidence(transaction_id,submitted_by,file_url,evidence_type)
-         SELECT $1,$2,'https://example.invalid/demo-payment-proof.png','image'
-         WHERE NOT EXISTS (SELECT 1 FROM payment_evidence WHERE transaction_id=$1)`,
-        [txId, buyerId]
-      );
-      await client.query(
-        `INSERT INTO verifications(transaction_id,reviewer_id,verification_method,verification_status,reason)
-         SELECT $1,NULL,'automated',$2,$3
-         WHERE NOT EXISTS (SELECT 1 FROM verifications WHERE transaction_id=$1)`,
-        [
-          txId,
-          item.payment === 'verified' ? 'passed' : 'needs_manual_review',
-          item.payment === 'verified'
-            ? 'Demo seed: sample transaction marked verified for dashboard testing'
-            : 'Demo record: requires manual review'
-        ]
-      );
+      const hasEvidence = await client.query('SELECT 1 FROM payment_evidence WHERE transaction_id=$1 LIMIT 1', [txId]);
+      if (!hasEvidence.rowCount) {
+        await client.query(
+          `INSERT INTO payment_evidence(transaction_id,submitted_by,file_url,evidence_type)
+           VALUES($1,$2,'https://example.invalid/demo-payment-proof.png','image')`,
+          [txId, buyerId]
+        );
+      }
+
+      const hasVerif = await client.query('SELECT 1 FROM verifications WHERE transaction_id=$1 LIMIT 1', [txId]);
+      if (!hasVerif.rowCount) {
+        await client.query(
+          `INSERT INTO verifications(transaction_id,reviewer_id,verification_method,verification_status,reason)
+           VALUES($1,NULL,'automated',$2,$3)`,
+          [
+            txId,
+            item.payment === 'verified' ? 'passed' : 'needs_manual_review',
+            item.payment === 'verified'
+              ? 'Demo seed: sample transaction marked verified for dashboard testing'
+              : 'Demo record: requires manual review'
+          ]
+        );
+      }
 
       if (item.status === 'shipped' || item.status === 'delivered') {
         const shipStatus = item.status === 'delivered' ? 'delivered' : 'shipped';
@@ -239,29 +250,36 @@ async function run() {
            RETURNING id`,
           [orderId, `TL-TRACK-${item.code.slice(-4)}`, shipStatus, deliveredAt]
         );
-        await client.query(
-          `INSERT INTO shipment_events(shipment_id,event_status,location,description)
-           SELECT $1,$2,$3,'Demo shipment event for dashboard preview'
-           WHERE NOT EXISTS(SELECT 1 FROM shipment_events WHERE shipment_id=$1)`,
-          [shipment.rows[0].id, shipStatus, `${addr.city}, Viet Nam`]
-        );
+        const hasEvent = await client.query('SELECT 1 FROM shipment_events WHERE shipment_id=$1 LIMIT 1', [shipment.rows[0].id]);
+        if (!hasEvent.rowCount) {
+          await client.query(
+            `INSERT INTO shipment_events(shipment_id,event_status,location,description)
+             VALUES($1,$2,$3,'Demo shipment event for dashboard preview')`,
+            [shipment.rows[0].id, shipStatus, `${addr.city}, Viet Nam`]
+          );
+        }
       }
     }
 
     const demoNotifs = [
-      ['minhanh', 'Order awaiting verification', 'Payment evidence for order TL-DEMO-0001 is under review.'],
-      ['minhanh', 'Cosmetics order delivered', 'Niacinamide Glow Serum (TL-DEMO-0007) from Vy Beauty Boutique has arrived. Confirm receipt when ready!'],
-      ['minhanh', 'Fashion order shipped', 'Velvet Matte Lipstick Set (TL-DEMO-0008) is on the way.'],
-      ['bao', 'New order from Hoang Tuan Kiet', 'Hoang Tuan Kiet ordered Mechanical Keyboard (TL-DEMO-0012) via Instagram.'],
-      ['bao', 'New order from Dang Ngoc Han', 'Dang Ngoc Han ordered Sample Bluetooth Headphones (TL-DEMO-0015) via Facebook.']
+      ['minhanh', 'Order awaiting verification', 'Payment evidence for order TL-DEMO-0001 is under review.', 'TL-DEMO-0001'],
+      ['minhanh', 'Cosmetics order delivered', 'Niacinamide Glow Serum (TL-DEMO-0007) from Vy Beauty Boutique has arrived. Confirm receipt when ready!', 'TL-DEMO-0007'],
+      ['minhanh', 'Fashion order shipped', 'Velvet Matte Lipstick Set (TL-DEMO-0008) is on the way.', 'TL-DEMO-0008'],
+      ['bao', 'New order from Hoang Tuan Kiet', 'Hoang Tuan Kiet ordered Mechanical Keyboard (TL-DEMO-0012) via Instagram.', 'TL-DEMO-0012'],
+      ['bao', 'New order from Dang Ngoc Han', 'Dang Ngoc Han ordered Sample Bluetooth Headphones (TL-DEMO-0015) via Facebook.', 'TL-DEMO-0015']
     ];
-    for (const [userKey, title, msg] of demoNotifs) {
-      await client.query(
-        `INSERT INTO notifications(user_id,title,message,notification_type)
-         SELECT $1,$2,$3,'order'
-         WHERE NOT EXISTS (SELECT 1 FROM notifications WHERE user_id=$1 AND title=$2)`,
-        [ids[userKey], title, msg]
+    for (const [userKey, title, msg, orderCode] of demoNotifs) {
+      const existingNotif = await client.query(
+        'SELECT 1 FROM notifications WHERE user_id=$1 AND title=$2 LIMIT 1',
+        [ids[userKey], title]
       );
+      if (!existingNotif.rowCount) {
+        await client.query(
+          `INSERT INTO notifications(user_id,title,message,notification_type,reference_type,reference_id)
+           VALUES($1,$2,$3,'order','order',$4)`,
+          [ids[userKey], title, msg, createdOrderIds[orderCode]]
+        );
+      }
     }
 
     await client.query('COMMIT');
