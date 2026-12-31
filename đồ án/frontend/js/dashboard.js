@@ -51,11 +51,10 @@ function shopGrid(items = []) {
   }).join('')}</div>`;
 }
 
-function socialSyncPanel(products = []) {
-  const options = products.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} — ${money(p.price)}</option>`).join('');
+function socialSyncPanel() {
   return panel(
     'Link social order (Threads · Instagram · Facebook)',
-    'Import an order you agreed on via Facebook, Instagram, or Threads into TrustLedger',
+    'Enter any item and price you agreed on via Facebook, Instagram, or Threads',
     `<div class="social-platform-info">
       <div class="platform-info-card"><span class="platform-badge facebook">Facebook</span><p>Marketplace listings, fanpage posts &amp; Messenger DM orders.</p></div>
       <div class="platform-info-card"><span class="platform-badge instagram">Instagram</span><p>Reels, Stories &amp; shop DM order references.</p></div>
@@ -69,8 +68,17 @@ function socialSyncPanel(products = []) {
           <option value="threads">Threads (Post / Reply)</option>
         </select>
       </label>
-      <label>Matched product
-        <select name="productId">${options || '<option value="">Default catalogue item</option>'}</select>
+      <label>Product name
+        <input name="productName" required minlength="2" maxlength="255" placeholder="e.g. Dior Velvet Lipstick, Denim Jacket...">
+      </label>
+      <label>Unit price (VND)
+        <input name="unitPrice" type="number" min="1000" step="1000" required placeholder="e.g. 450000">
+      </label>
+      <label>Quantity
+        <input name="quantity" type="number" min="1" max="100" value="1" required>
+      </label>
+      <label>Seller / Shop name (optional)
+        <input name="sellerName" maxlength="120" placeholder="e.g. @vy.cosmetics or Facebook Shop">
       </label>
       <label>Original post / profile URL (optional)
         <input name="externalUrl" type="url" placeholder="https://www.threads.net/@shop/post/... or FB/IG link">
@@ -83,7 +91,7 @@ function socialSyncPanel(products = []) {
       </label>
       <button class="primary-button" type="submit">Sync &amp; import order <span>⇄</span></button>
     </form>
-    <p class="sync-disclaimer">Note: In this academic prototype, syncing simulates a Meta Webhook/Open API adapter. Production deployments connect via official Meta Business API &amp; OAuth 2.0 with App Review approval.</p>`
+    <p class="sync-disclaimer">Note: Shipping fee (₫30,000) is added automatically. In this academic prototype, syncing simulates a Meta Webhook/Open API adapter.</p>`
   );
 }
 
@@ -328,7 +336,10 @@ document.addEventListener('submit', async (event) => {
         method: 'POST',
         body: JSON.stringify({
           platform: form.get('platform'),
-          productId: form.get('productId'),
+          productName: form.get('productName'),
+          unitPrice: Number(form.get('unitPrice')),
+          quantity: Number(form.get('quantity')),
+          sellerName: form.get('sellerName'),
           externalUrl: form.get('externalUrl'),
           externalOrderId: form.get('externalOrderId'),
           note: form.get('note')
