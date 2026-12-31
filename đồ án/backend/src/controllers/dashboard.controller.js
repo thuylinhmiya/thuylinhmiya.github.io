@@ -72,7 +72,7 @@ function ensureSchema() {
 
 async function buyerOverview(userId) {
   await ensureSchema();
-  const [stats, orders, notifications, marketplace] = await Promise.all([
+  const [stats, orders, notifications, unread, marketplace] = await Promise.all([
     pool.query(`SELECT COUNT(*)::int AS total_orders,
       COUNT(*) FILTER (WHERE order_status IN ('pending','awaiting_payment','payment_review','confirmed','processing','shipped','delivered'))::int AS active_orders,
       COUNT(*) FILTER (WHERE order_status='completed')::int AS completed_orders,
@@ -89,7 +89,8 @@ async function buyerOverview(userId) {
       FROM orders o JOIN users u ON u.id=o.seller_id WHERE o.buyer_id=$1
       ORDER BY o.created_at DESC LIMIT 20`, [userId]),
     pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications
-      WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId]),
+      WHERE user_id=$1 ORDER BY created_at DESC LIMIT 15`, [userId]),
+    pool.query('SELECT COUNT(*)::int AS count FROM notifications WHERE user_id=$1 AND is_read=FALSE', [userId]),
     pool.query(`SELECT p.id,p.name,p.description,p.price,p.stock_quantity,p.seller_id,p.image_url,
       p.source_platform,p.external_url,
       COALESCE(NULLIF(p.display_seller_name, ''), sp.shop_name, u.full_name) AS seller_name
@@ -104,12 +105,18 @@ async function buyerOverview(userId) {
     image_url: resolveProductImage(p.name, p.image_url),
     source_platform: normalizePlatform(p.source_platform)
   }));
-  return { stats: stats.rows[0], orders: orders.rows, notifications: notifications.rows, marketplace: productsWithImages };
+  return {
+    stats: stats.rows[0],
+    orders: orders.rows,
+    notifications: notifications.rows,
+    unreadCount: unread.rows[0].count,
+    marketplace: productsWithImages
+  };
 }
 
 async function sellerOverview(userId) {
   await ensureSchema();
-  const [stats, orders, products, notifications] = await Promise.all([
+  const [stats, orders, products, notifications, unread] = await Promise.all([
     pool.query(`SELECT
       (SELECT COUNT(*)::int FROM products WHERE seller_id=$1 AND status <> 'draft') AS total_products,
       (SELECT COUNT(*)::int FROM products WHERE seller_id=$1 AND status='active') AS active_products,
@@ -125,14 +132,21 @@ async function sellerOverview(userId) {
       FROM orders o JOIN users u ON u.id=o.buyer_id WHERE o.seller_id=$1
       ORDER BY o.created_at DESC LIMIT 20`, [userId]),
     pool.query(`SELECT id,name,price,stock_quantity,status,image_url,source_platform,external_url,created_at FROM products WHERE seller_id=$1 AND status <> 'draft' ORDER BY created_at DESC LIMIT 15`, [userId]),
-    pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId])
+    pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 15`, [userId]),
+    pool.query('SELECT COUNT(*)::int AS count FROM notifications WHERE user_id=$1 AND is_read=FALSE', [userId])
   ]);
   const productsWithImages = products.rows.map((p) => ({
     ...p,
     image_url: resolveProductImage(p.name, p.image_url),
     source_platform: normalizePlatform(p.source_platform)
   }));
-  return { stats: stats.rows[0], orders: orders.rows, products: productsWithImages, notifications: notifications.rows };
+  return {
+    stats: stats.rows[0],
+    orders: orders.rows,
+    products: productsWithImages,
+    notifications: notifications.rows,
+    unreadCount: unread.rows[0].count
+  };
 }
 
 async function adminOverview() {
@@ -176,6 +190,29 @@ async function getOverview(req, res, next) {
     else if (req.user.role === 'seller') data = await sellerOverview(req.user.id);
     else data = await adminOverview();
     res.json({ success: true, role: req.user.role, user: req.user, data });
+  } catch (error) { next(error); }
+}
+
+async function markNotificationRead(req, res, next) {
+  try {
+    const result = await pool.query(
+      'UPDATE notifications SET is_read=TRUE WHERE id=$1 AND user_id=$2 RETURNING id',
+      [req.params.id, req.user.id]
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: 'Notification not found.' });
+    }
+    res.json({ success: true });
+  } catch (error) { next(error); }
+}
+
+async function markAllNotificationsRead(req, res, next) {
+  try {
+    await pool.query(
+      'UPDATE notifications SET is_read=TRUE WHERE user_id=$1 AND is_read=FALSE',
+      [req.user.id]
+    );
+    res.json({ success: true, message: 'All notifications marked as read.' });
   } catch (error) { next(error); }
 }
 
@@ -780,4 +817,18 @@ async function resolveDispute(req, res, next) {
   }
 }
 
-module.exports = { getOverview, createBuyerOrder, syncSocialOrder, resubmitPayment, createDispute, resolveDispute, createProduct, updateProduct, updateSellerOrder, reviewTransaction, confirmDelivery };
+module.exports = {
+  getOverview,
+  markNotificationRead,
+  markAllNotificationsRead,
+  createBuyerOrder,
+  syncSocialOrder,
+  resubmitPayment,
+  createDispute,
+  resolveDispute,
+  createProduct,
+  updateProduct,
+  updateSellerOrder,
+  reviewTransaction,
+  confirmDelivery
+};

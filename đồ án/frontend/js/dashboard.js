@@ -45,13 +45,38 @@ const navItems = {
   admin: [['overview','⌂','Platform overview'],['verifications','◈','Verification queue'],['disputes','⚑','Disputes'],['users','◎','Users'],['orders','▤','All orders']]
 };
 function renderNav() {
-  document.querySelector('#sideNav').innerHTML = (navItems[state.role] || []).map(([key, icon, label]) => `<a href="#${key}" data-view="${key}" class="${state.view === key ? 'active' : ''}"><span class="nav-icon">${icon}</span>${label}</a>`).join('');
+  const unread = Number(state.data?.unreadCount || 0);
+  document.querySelector('#sideNav').innerHTML = (navItems[state.role] || []).map(([key, icon, label]) => {
+    const countBadge = key === 'notifications' && unread > 0
+      ? `<span class="nav-badge">${unread > 99 ? '99+' : unread}</span>`
+      : '';
+    return `<a href="#${key}" data-view="${key}" class="${state.view === key ? 'active' : ''}"><span class="nav-icon">${icon}</span><span class="nav-text">${label}</span>${countBadge}</a>`;
+  }).join('');
 }
 function statCard(label, value, foot, icon, accent = '') { return `<article class="stat-card ${accent}"><div class="stat-top">${label}<span class="stat-icon">${icon}</span></div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></article>`; }
 function table(headers, rows, empty = 'No records found yet.', tableClass = '') { return `<div class="table-scroll"><table class="${tableClass}"><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows || `<tr><td colspan="${headers.length}"><div class="empty-state compact">${empty}</div></td></tr>`}</tbody></table></div>`; }
 function badge(value) { return `<span class="status-badge ${statusClass(value)}">${escapeHtml(titleCase(value))}</span>`; }
 function panel(title, subtitle, content, action = '') { return `<section class="panel fade-in-panel"><div class="panel-head"><div><h2>${title}</h2><div class="panel-sub">${subtitle}</div></div>${action}</div>${content}</section>`; }
-function notificationList(items = []) { return items.length ? `<div class="notification-list">${items.map(n => `<article class="notification-row"><span class="notification-dot ${n.is_read ? 'read' : ''}"></span><div><strong>${escapeHtml(n.title)}</strong><p>${escapeHtml(n.message)}</p><small>${date(n.created_at)}</small></div></article>`).join('')}</div>` : '<div class="empty-state compact">You are all caught up. New notifications will appear here.</div>'; }
+function markAllReadAction() {
+  return Number(state.data?.unreadCount || 0) > 0
+    ? '<button type="button" class="text-action-btn" data-action="mark-all-read">Mark all read</button>'
+    : '';
+}
+function notificationList(items = []) {
+  if (!items.length) return '<div class="empty-state compact">You are all caught up. New notifications will appear here.</div>';
+  return `<div class="notification-list">${items.map(n => `
+    <article class="notification-row ${n.is_read ? '' : 'unread'}">
+      <span class="notification-dot ${n.is_read ? 'read' : ''}"></span>
+      <div class="notification-body">
+        <strong>${escapeHtml(n.title)}</strong>
+        <p>${escapeHtml(n.message)}</p>
+        <div class="notification-meta">
+          <small>${date(n.created_at)}</small>
+          ${n.is_read ? '' : `<button type="button" class="notif-mark-btn" data-action="mark-read" data-id="${escapeHtml(n.id)}">Mark read</button>`}
+        </div>
+      </div>
+    </article>`).join('')}</div>`;
+}
 
 function filterMarketplace(items = [], limit = 0) {
   const q = state.shopQuery.trim().toLowerCase();
@@ -158,7 +183,7 @@ function buyerView(data) {
   const s = data.stats;
   const rows = data.orders.slice(0, 8).map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${escapeHtml(o.items || date(o.created_at))}</small></td><td>${platformBadge(o.source_platform, o.external_url, o.external_order_id)}</td><td>${escapeHtml(o.seller_name)}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || o.order_status)}</td><td>${orderStatusCell(o)}</td><td>${buyerOrderActions(o)}</td></tr>`).join('');
   return `<section class="stat-grid">${statCard('Total orders', s.total_orders, 'All purchases on your account', '▤')}${statCard('Active orders', s.active_orders, 'Orders still in progress', '◷')}${statCard('Completed orders', s.completed_orders, 'Successfully completed', '✓')}${statCard('Completed spend', money(s.completed_spend), 'Delivered and completed orders', '↗', 'sand-card')}</section>
-  <div class="content-grid dashboard-content-grid">${panel('Recent orders','Orders from TrustLedger, Facebook, Instagram & Threads',table(['Order','Platform','Seller','Total','Payment','Order status','Action'],rows,'Your purchases will appear here when you place an order.'),'<a class="text-link" href="#sync" data-view="sync">Link social order ⇄</a>')}${panel('Latest notifications','Updates related to your purchases',notificationList(data.notifications))}</div>
+  <div class="content-grid dashboard-content-grid">${panel('Recent orders','Orders from TrustLedger, Facebook, Instagram & Threads',table(['Order','Platform','Seller','Total','Payment','Order status','Action'],rows,'Your purchases will appear here when you place an order.'),'<a class="text-link" href="#sync" data-view="sync">Link social order ⇄</a>')}${panel('Latest notifications','Updates related to your purchases',notificationList((data.notifications || []).slice(0, 6)),markAllReadAction())}</div>
   <div class="section-heading"><div><h2>Marketplace products</h2><p>Search or filter listings across Facebook, Instagram &amp; Threads.</p></div><a class="text-link" href="#shop" data-view="shop">Full shop ↗</a></div>
   ${shopFilterBarHtml()}<div id="shopGridWrap" data-limit="6">${shopGrid(filterMarketplace(data.marketplace || [], 6))}</div>
   <div class="section-heading"><div><h2>Purchase journey</h2><p>Each order moves through clear, traceable stages.</p></div></div><div class="journey-grid"><div class="journey-card"><span>01</span><strong>Link or order</strong><small>Buy directly or import a listing from Facebook, Instagram, or Threads.</small></div><div class="journey-card"><span>02</span><strong>Verification</strong><small>Automated checks and manual review when needed.</small></div><div class="journey-card"><span>03</span><strong>Delivery</strong><small>Follow shipment updates and tracking numbers until arrival.</small></div></div>`;
@@ -229,7 +254,11 @@ function renderSection(view) {
     const productRows = d.products.map(sellerProductRow).join('');
     return sellerStatsHtml(d.stats) + panel('Product catalogue','Current products and social links',table(['Product','Platform','Price','Stock','Status','Action'],productRows,'Your catalogue is empty. Add your first product in Overview.','mobile-cards'));
   }
-  if (view === 'notifications' && state.role !== 'admin') return panel('Notifications','Recent account updates',notificationList(d.notifications));
+  if (view === 'notifications' && state.role !== 'admin') {
+    const unread = Number(d.unreadCount || 0);
+    const sub = unread > 0 ? `You have ${unread} unread notification${unread === 1 ? '' : 's'}` : 'All notifications are read';
+    return panel('Notifications', sub, notificationList(d.notifications), markAllReadAction());
+  }
   if (view === 'verifications' && state.role === 'admin') return panel('Verification queue','Manual review actions are recorded in the audit log',table(['Transaction','Platform','Buyer','Seller','Amount','Status','Decision'],d.verificationQueue.map(t=>`<tr><td>${escapeHtml(t.transaction_reference)}<small>${escapeHtml(t.order_code)}</small></td><td>${platformBadge(t.source_platform, t.external_url, t.external_order_id)}</td><td>${escapeHtml(t.buyer_name)}</td><td>${escapeHtml(t.seller_name)}</td><td>${money(t.amount)}</td><td>${badge(t.payment_status)}</td><td><div class="action-group"><button class="table-action approve" data-action="verify" data-id="${t.transaction_id}" data-decision="verified">Approve</button><button class="table-action reject" data-action="verify" data-id="${t.transaction_id}" data-decision="rejected">Reject</button></div></td></tr>`).join('')));
   if (view === 'disputes' && state.role === 'admin') return panel('Dispute management','Open and in-review cases',table(['Order','Opened by','Reason','Status','Decision'],d.disputes.map(x=>`<tr><td><strong>${escapeHtml(x.order_code)}</strong><small>${date(x.created_at)}</small></td><td>${escapeHtml(x.opened_by)}</td><td><strong>${escapeHtml(titleCase(x.reason))}</strong><small>${escapeHtml(x.description)}</small></td><td>${badge(x.dispute_status)}</td><td><div class="action-group"><button class="table-action approve" data-action="resolve-dispute" data-id="${x.id}" data-decision="resolved">Resolve</button><button class="table-action reject" data-action="resolve-dispute" data-id="${x.id}" data-decision="rejected">Dismiss</button></div></td></tr>`).join(''),'No open disputes.'));
   if (view === 'users' && state.role === 'admin') return panel('User directory','Accounts registered on the platform',table(['User','Role','Status','Joined'],d.users.map(u=>`<tr><td>${escapeHtml(u.full_name)}<small>${escapeHtml(u.email)}</small></td><td>${badge(u.role)}</td><td>${badge(u.is_active?'active':'inactive')}</td><td>${date(u.created_at)}</td></tr>`).join('')));
@@ -476,6 +505,7 @@ async function refresh(silent = false) {
   const { data } = await dashboardApi('/api/dashboard/overview');
   if (silent && JSON.stringify(data) === JSON.stringify(state.data)) return;
   state.data = data;
+  renderNav();
   document.querySelector('#dashboardContent').innerHTML = renderSection(state.view);
 }
 
@@ -540,7 +570,12 @@ document.addEventListener('click', async (event) => {
   }
   action.disabled = true;
   try {
-    if (action.dataset.action === 'verify') {
+    if (action.dataset.action === 'mark-read') {
+      await dashboardApi(`/api/dashboard/notifications/${action.dataset.id}/read`, { method: 'PATCH', body: '{}' });
+    } else if (action.dataset.action === 'mark-all-read') {
+      await dashboardApi('/api/dashboard/notifications/read-all', { method: 'POST', body: '{}' });
+      toast('All notifications marked as read.');
+    } else if (action.dataset.action === 'verify') {
       const decision = action.dataset.decision;
       const reason = decision === 'rejected' ? (window.prompt('Enter a reason for rejecting this payment evidence:') || '') : 'Payment evidence reviewed and approved by an administrator.';
       if (decision === 'rejected' && !reason.trim()) { action.disabled = false; return; }

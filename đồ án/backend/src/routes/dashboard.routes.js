@@ -6,6 +6,8 @@ const router = express.Router();
 router.use(authenticateRequest);
 router.get('/overview', controller.getOverview);
 router.post('/chat', chatController.askAssistant);
+router.post('/notifications/read-all', controller.markAllNotificationsRead);
+router.patch('/notifications/:id/read', controller.markNotificationRead);
 router.post('/orders', requireRole('buyer'), controller.createBuyerOrder);
 router.post('/orders/sync', requireRole('buyer'), controller.syncSocialOrder);
 router.post('/orders/:id/resubmit-payment', requireRole('buyer'), controller.resubmitPayment);
