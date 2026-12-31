@@ -60,6 +60,8 @@ function ensureSchema() {
       await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_order_id TEXT');
       await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_url TEXT');
       await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_seller_name TEXT');
+      await pool.query('ALTER TABLE products ADD COLUMN IF NOT EXISTS display_seller_name TEXT');
+      await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_buyer_name TEXT');
     })().catch((err) => {
       schemaPromise = null;
       throw err;
@@ -88,7 +90,7 @@ async function buyerOverview(userId) {
       WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId]),
     pool.query(`SELECT p.id,p.name,p.description,p.price,p.stock_quantity,p.seller_id,p.image_url,
       p.source_platform,p.external_url,
-      COALESCE(sp.shop_name, u.full_name) AS seller_name
+      COALESCE(NULLIF(p.display_seller_name, ''), sp.shop_name, u.full_name) AS seller_name
       FROM products p
       JOIN users u ON u.id=p.seller_id
       LEFT JOIN seller_profiles sp ON sp.user_id=p.seller_id
@@ -114,7 +116,7 @@ async function sellerOverview(userId) {
       (SELECT COALESCE(SUM(t.amount),0)::numeric(14,2) FROM transactions t JOIN orders o ON o.id=t.order_id WHERE o.seller_id=$1 AND t.payment_status='verified') AS verified_revenue`, [userId]),
     pool.query(`SELECT o.id,o.order_code,o.total_amount,o.order_status,o.created_at,
       o.source_platform,o.external_order_id,o.external_url,
-      u.full_name AS buyer_name,
+      COALESCE(NULLIF(o.external_buyer_name, ''), u.full_name) AS buyer_name,
       (SELECT t.payment_status FROM transactions t WHERE t.order_id=o.id ORDER BY t.created_at DESC LIMIT 1) AS payment_status,
       (SELECT string_agg(oi.product_name || ' × ' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id=o.id) AS items
       FROM orders o JOIN users u ON u.id=o.buyer_id WHERE o.seller_id=$1
@@ -141,7 +143,7 @@ async function adminOverview() {
       (SELECT COALESCE(SUM(amount),0)::numeric(14,2) FROM transactions WHERE payment_status='verified') AS verified_volume`),
     pool.query(`SELECT t.id AS transaction_id,t.transaction_reference,t.amount,t.payment_method,t.payment_status,
       o.order_code,o.order_status,o.source_platform,o.external_order_id,o.external_url,
-      b.full_name AS buyer_name, COALESCE(NULLIF(o.external_seller_name, ''), s.full_name) AS seller_name,
+      COALESCE(NULLIF(o.external_buyer_name, ''), b.full_name) AS buyer_name, COALESCE(NULLIF(o.external_seller_name, ''), s.full_name) AS seller_name,
       (SELECT v.verification_status FROM verifications v WHERE v.transaction_id=t.id ORDER BY v.created_at DESC LIMIT 1) AS latest_check,
       t.created_at FROM transactions t JOIN orders o ON o.id=t.order_id
       JOIN users b ON b.id=o.buyer_id JOIN users s ON s.id=o.seller_id
@@ -189,7 +191,7 @@ async function createBuyerOrder(req, res, next) {
   try {
     await client.query('BEGIN');
     const prodResult = await client.query(
-      'SELECT id, seller_id, name, price, stock_quantity, status, source_platform, external_url FROM products WHERE id=$1 FOR UPDATE',
+      'SELECT id, seller_id, name, price, stock_quantity, status, source_platform, external_url, display_seller_name FROM products WHERE id=$1 FOR UPDATE',
       [productId]
     );
     const product = prodResult.rows[0];
@@ -231,10 +233,10 @@ async function createBuyerOrder(req, res, next) {
     const extRef = PLATFORM_PREFIX[platform] ? `${PLATFORM_PREFIX[platform]}-${stamp.slice(-6)}` : null;
 
     const orderResult = await client.query(
-      `INSERT INTO orders(order_code, buyer_id, seller_id, shipping_address_id, subtotal, shipping_fee, total_amount, order_status, source_platform, external_order_id, external_url)
-       VALUES($1, $2, $3, $4, $5, $6, $7, 'payment_review', $8, $9, $10)
+      `INSERT INTO orders(order_code, buyer_id, seller_id, shipping_address_id, subtotal, shipping_fee, total_amount, order_status, source_platform, external_order_id, external_url, external_seller_name)
+       VALUES($1, $2, $3, $4, $5, $6, $7, 'payment_review', $8, $9, $10, $11)
        RETURNING id, order_code, total_amount, order_status, source_platform, external_order_id, external_url, created_at`,
-      [orderCode, req.user.id, product.seller_id, addressId, subtotal, shippingFee, totalAmount, platform, extRef, extUrl]
+      [orderCode, req.user.id, product.seller_id, addressId, subtotal, shippingFee, totalAmount, platform, extRef, extUrl, product.display_seller_name || null]
     );
     const order = orderResult.rows[0];
 
