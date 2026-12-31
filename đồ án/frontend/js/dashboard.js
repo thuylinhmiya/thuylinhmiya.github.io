@@ -396,3 +396,14 @@ if (topActions && !document.querySelector('#themeToggle')) {
     applyTheme(next);
   });
 }
+
+document.querySelectorAll('.brand-lockup').forEach((lockup) => {
+  const mark = lockup.querySelector('.brand-mark');
+  const name = lockup.querySelector('.brand-name');
+  if (mark && !mark.querySelector('svg')) {
+    mark.innerHTML = '<svg class="brand-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5L4.5 5.5v5.9c0 4.7 3.2 8.9 7.5 10.1 4.3-1.2 7.5-5.4 7.5-10.1V5.5L12 2.5z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8.3 8.5h7.4M12 8.5v5.2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M9.6 16l1.6 1.5 3.4-3.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+  if (name && !name.querySelector('.brand-accent')) {
+    name.innerHTML = 'TRUST<span class="brand-accent">LEDGER</span><small class="brand-tag">VERIFIED COMMERCE</small>';
+  }
+});
