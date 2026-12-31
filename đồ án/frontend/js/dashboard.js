@@ -121,7 +121,7 @@ function shopFilterBarHtml() {
     ['instagram', 'Instagram'],
     ['threads', 'Threads']
   ].map(([key, label]) => `<button type="button" class="filter-pill ${activePlat === key ? 'active' : ''}" data-shop-platform="${key}">${label}</button>`).join('');
-  return `<div class="filter-bar"><input type="search" id="shopSearch" class="filter-search" value="${escapeHtml(state.shopQuery)}" placeholder="Search products, cosmetics, tech, clothes..."><div class="filter-pills">${pills}</div></div>`;
+  return `<div class="filter-bar"><input type="search" id="shopSearch" class="filter-search" value="${escapeHtml(state.shopQuery)}" placeholder="Search products..."><div class="filter-pills">${pills}</div></div>`;
 }
 
 function orderFilterBarHtml() {
@@ -132,7 +132,7 @@ function orderFilterBarHtml() {
     ['instagram', 'Instagram'],
     ['threads', 'Threads']
   ].map(([key, label]) => `<button type="button" class="filter-pill ${activePlat === key ? 'active' : ''}" data-order-platform="${key}">${label}</button>`).join('');
-  return `<div class="filter-bar"><input type="search" id="orderSearch" class="filter-search" value="${escapeHtml(state.orderQuery)}" placeholder="Search by order code, product, seller/buyer, or tracking code..."><div class="filter-pills">${pills}</div></div>`;
+  return `<div class="filter-bar"><input type="search" id="orderSearch" class="filter-search" value="${escapeHtml(state.orderQuery)}" placeholder="Search orders..."><div class="filter-pills">${pills}</div></div>`;
 }
 
 function socialSyncPanel() {
