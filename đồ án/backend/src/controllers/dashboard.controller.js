@@ -575,4 +575,132 @@ async function confirmDelivery(req, res, next) {
   } catch (error) { next(error); }
 }
 
-module.exports = { getOverview, createBuyerOrder, syncSocialOrder, createProduct, updateProduct, updateSellerOrder, reviewTransaction, confirmDelivery };
+async function createDispute(req, res, next) {
+  const { reason = '', description = '' } = req.body || {};
+  const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 100) : '';
+  const cleanDesc = typeof description === 'string' ? description.trim().slice(0, 2000) : '';
+  if (cleanReason.length < 2 || cleanDesc.length < 5) {
+    return res.status(400).json({ success: false, message: 'Please select a reason and describe the issue (at least 5 characters).' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const orderRes = await client.query(
+      'SELECT id, seller_id, order_code, order_status FROM orders WHERE id=$1 AND buyer_id=$2 FOR UPDATE',
+      [req.params.id, req.user.id]
+    );
+    const order = orderRes.rows[0];
+    if (!order) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, message: 'Order not found.' });
+    }
+    if (!['confirmed', 'processing', 'shipped', 'delivered'].includes(order.order_status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, message: `Cannot open a dispute for an order in "${order.order_status}" status.` });
+    }
+    const existing = await client.query(
+      "SELECT id FROM disputes WHERE order_id=$1 AND dispute_status IN ('open','under_review') LIMIT 1",
+      [order.id]
+    );
+    if (existing.rowCount > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, message: 'An open dispute already exists for this order.' });
+    }
+    const txRes = await client.query(
+      'SELECT id FROM transactions WHERE order_id=$1 ORDER BY created_at DESC LIMIT 1',
+      [order.id]
+    );
+    const txId = txRes.rows[0]?.id || null;
+
+    const inserted = await client.query(
+      `INSERT INTO disputes(order_id, transaction_id, created_by, reason, description, dispute_status)
+       VALUES($1, $2, $3, $4, $5, 'open') RETURNING id, reason, dispute_status, created_at`,
+      [order.id, txId, req.user.id, cleanReason, cleanDesc]
+    );
+    await client.query("UPDATE orders SET order_status='disputed', updated_at=NOW() WHERE id=$1", [order.id]);
+    await client.query(
+      `INSERT INTO notifications(user_id, title, message, notification_type, reference_type, reference_id)
+       VALUES($1, $2, $3, 'dispute', 'dispute', $4)`,
+      [order.seller_id, `Dispute opened: ${order.order_code}`, `${req.user.fullName} reported an issue (${cleanReason}).`, inserted.rows[0].id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs(actor_id, action, entity_type, entity_id, new_values)
+       VALUES($1, 'dispute.create', 'dispute', $2, $3::jsonb)`,
+      [req.user.id, inserted.rows[0].id, JSON.stringify({ orderId: order.id, reason: cleanReason })]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({ success: true, message: `Dispute submitted for ${order.order_code}.`, dispute: inserted.rows[0] });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+}
+
+async function resolveDispute(req, res, next) {
+  const { decision, resolution = '' } = req.body || {};
+  if (!['resolved', 'rejected'].includes(decision)) {
+    return res.status(400).json({ success: false, message: 'Decision must be resolved or rejected.' });
+  }
+  const cleanResolution = typeof resolution === 'string' && resolution.trim()
+    ? resolution.trim().slice(0, 2000)
+    : (decision === 'resolved' ? 'Dispute approved and refund issued by administrator.' : 'Dispute dismissed after administrator review.');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      `SELECT d.id, d.order_id, d.transaction_id, d.created_by, d.dispute_status, o.order_code
+       FROM disputes d JOIN orders o ON o.id = d.order_id
+       WHERE d.id=$1 FOR UPDATE OF d, o`,
+      [req.params.id]
+    );
+    const dispute = found.rows[0];
+    if (!dispute) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, message: 'Dispute not found.' });
+    }
+    if (!['open', 'under_review'].includes(dispute.dispute_status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, message: 'This dispute has already been closed.' });
+    }
+
+    await client.query(
+      'UPDATE disputes SET dispute_status=$1, resolution=$2, assigned_to=$3, resolved_at=NOW() WHERE id=$4',
+      [decision, cleanResolution, req.user.id, dispute.id]
+    );
+
+    if (decision === 'resolved') {
+      await client.query("UPDATE orders SET order_status='refunded', updated_at=NOW() WHERE id=$1", [dispute.order_id]);
+      if (dispute.transaction_id) {
+        await client.query("UPDATE transactions SET payment_status='refunded' WHERE id=$1 AND payment_status='verified'", [dispute.transaction_id]);
+      }
+    } else {
+      const shipRes = await client.query('SELECT shipment_status FROM shipments WHERE order_id=$1 LIMIT 1', [dispute.order_id]);
+      const shipStatus = shipRes.rows[0]?.shipment_status;
+      const restoreStatus = shipStatus === 'delivered' ? 'delivered' : shipStatus === 'shipped' ? 'shipped' : 'confirmed';
+      await client.query('UPDATE orders SET order_status=$1, updated_at=NOW() WHERE id=$2', [restoreStatus, dispute.order_id]);
+    }
+
+    await client.query(
+      `INSERT INTO notifications(user_id, title, message, notification_type, reference_type, reference_id)
+       VALUES($1, $2, $3, 'dispute', 'dispute', $4)`,
+      [dispute.created_by, `Dispute ${decision}: ${dispute.order_code}`, cleanResolution, dispute.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs(actor_id, action, entity_type, entity_id, new_values)
+       VALUES($1, 'dispute.resolve', 'dispute', $2, $3::jsonb)`,
+      [req.user.id, dispute.id, JSON.stringify({ decision, resolution: cleanResolution })]
+    );
+    await client.query('COMMIT');
+    res.json({ success: true, message: `Dispute marked ${decision}.` });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { getOverview, createBuyerOrder, syncSocialOrder, createDispute, resolveDispute, createProduct, updateProduct, updateSellerOrder, reviewTransaction, confirmDelivery };

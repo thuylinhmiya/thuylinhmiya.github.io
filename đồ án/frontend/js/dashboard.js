@@ -8,7 +8,7 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => 
 const money = (value) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(Number(value || 0));
 const date = (value) => value ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(new Date(value)) : '—';
 const titleCase = (value) => String(value || '').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-const statusClass = (value) => ['completed','verified','passed','delivered','active','confirmed'].includes(value) ? 'good' : ['rejected','failed','cancelled','flagged','disputed','lost'].includes(value) ? 'bad' : 'pending';
+const statusClass = (value) => ['completed','verified','passed','delivered','active','confirmed','resolved'].includes(value) ? 'good' : ['rejected','failed','cancelled','flagged','disputed','lost','refunded'].includes(value) ? 'bad' : 'pending';
 const toast = (message, kind = 'success') => { const node = document.querySelector('#toast'); node.textContent = message; node.className = `toast visible ${kind}`; clearTimeout(window.__toastTimer); window.__toastTimer = setTimeout(() => node.className = 'toast', 3500); };
 
 const PLATFORM_LABELS = { direct: 'TrustLedger', facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads' };
@@ -95,9 +95,20 @@ function socialSyncPanel() {
   );
 }
 
+function buyerOrderActions(o) {
+  const btns = [];
+  if (o.order_status === 'delivered') {
+    btns.push(`<button class="table-action approve" data-action="confirm-delivery" data-id="${o.id}">Confirm received</button>`);
+  }
+  if (['confirmed', 'processing', 'shipped', 'delivered'].includes(o.order_status)) {
+    btns.push(`<button class="table-action reject" data-action="open-dispute" data-id="${o.id}" data-code="${escapeHtml(o.order_code)}">Report issue</button>`);
+  }
+  return btns.length ? `<div class="action-group">${btns.join('')}</div>` : '—';
+}
+
 function buyerView(data) {
   const s = data.stats;
-  const rows = data.orders.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${escapeHtml(o.items || date(o.created_at))}</small></td><td>${platformBadge(o.source_platform, o.external_url, o.external_order_id)}</td><td>${escapeHtml(o.seller_name)}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || o.order_status)}</td><td>${badge(o.order_status)}</td><td>${o.order_status === 'delivered' ? `<button class="table-action approve" data-action="confirm-delivery" data-id="${o.id}">Confirm received</button>` : '—'}</td></tr>`).join('');
+  const rows = data.orders.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${escapeHtml(o.items || date(o.created_at))}</small></td><td>${platformBadge(o.source_platform, o.external_url, o.external_order_id)}</td><td>${escapeHtml(o.seller_name)}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || o.order_status)}</td><td>${badge(o.order_status)}</td><td>${buyerOrderActions(o)}</td></tr>`).join('');
   return `<section class="stat-grid">${statCard('Total orders', s.total_orders, 'All purchases on your account', '▤')}${statCard('Active orders', s.active_orders, 'Orders still in progress', '◷')}${statCard('Completed orders', s.completed_orders, 'Successfully completed', '✓')}${statCard('Completed spend', money(s.completed_spend), 'Delivered and completed orders', '↗', 'sand-card')}</section>
   <div class="content-grid dashboard-content-grid">${panel('Recent orders','Orders from TrustLedger, Facebook, Instagram & Threads',table(['Order','Platform','Seller','Total','Payment','Order status','Action'],rows,'Your purchases will appear here when you place an order.'),'<a class="text-link" href="#sync" data-view="sync">Link social order ⇄</a>')}${panel('Latest notifications','Updates related to your purchases',notificationList(data.notifications))}</div>
   <div class="section-heading"><div><h2>Marketplace products</h2><p>Browse linked listings from Facebook, Instagram &amp; Threads.</p></div><a class="text-link" href="#shop" data-view="shop">Full shop ↗</a></div>
@@ -128,25 +139,31 @@ function sellerView(data) {
   <div class="content-grid dashboard-content-grid">${panel('Incoming orders','Orders from direct store, Facebook, Instagram & Threads',table(['Order','Platform','Buyer','Items','Total','Payment','Order status','Next step'],orderRows,'New orders will appear here.'),'<a class="text-link" href="#orders" data-view="orders">All orders ↗</a>')}${panel('Add a product','Publish an item and link its social post',`<form id="productForm" class="inline-form"><label>Product name<input name="name" required minlength="2" maxlength="255" placeholder="e.g. Wireless headphones"></label><label>Source platform<select name="sourcePlatform"><option value="direct">Direct (TrustLedger)</option><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="threads">Threads</option></select></label><label>Social post URL (optional)<input name="externalUrl" type="url" placeholder="https://www.instagram.com/p/..."></label><label>Price (VND)<input name="price" type="number" min="0" step="1" required placeholder="590000"></label><label>Stock quantity<input name="stockQuantity" type="number" min="0" step="1" value="10" required></label><label>Product image URL (optional)<input name="imageUrl" type="url" placeholder="https://images.unsplash.com/..."></label><label>Description<textarea name="description" rows="2" placeholder="Product details"></textarea></label><button class="primary-button" type="submit">Create product <span>↗</span></button></form>`)}</div>
   ${panel('Product catalogue','Manage availability, stock and linked platforms',table(['Product','Platform','Price','Stock','Status','Action'],productRows,'Your catalogue is empty. Add your first product above.','mobile-cards'))}`;
 }
+
 function adminView(data) {
   const s = data.stats;
   const queueRows = data.verificationQueue.map(t => `<tr><td><strong>${escapeHtml(t.transaction_reference)}</strong><small>${escapeHtml(t.order_code)}</small></td><td>${platformBadge(t.source_platform, t.external_url, t.external_order_id)}</td><td>${escapeHtml(t.buyer_name)}</td><td>${escapeHtml(t.seller_name)}</td><td>${money(t.amount)}</td><td>${badge(t.payment_status)}</td><td><div class="action-group"><button class="table-action approve" data-action="verify" data-id="${t.transaction_id}" data-decision="verified">Approve</button><button class="table-action reject" data-action="verify" data-id="${t.transaction_id}" data-decision="rejected">Reject</button></div></td></tr>`).join('');
-  const disputeRows = data.disputes.map(d => `<tr><td><strong>${escapeHtml(d.order_code)}</strong><small>${date(d.created_at)}</small></td><td>${escapeHtml(d.opened_by)}</td><td>${escapeHtml(titleCase(d.reason))}</td><td>${badge(d.dispute_status)}</td></tr>`).join('');
+  const disputeRows = data.disputes.map(d => `<tr><td><strong>${escapeHtml(d.order_code)}</strong><small>${date(d.created_at)}</small></td><td>${escapeHtml(d.opened_by)}</td><td><strong>${escapeHtml(titleCase(d.reason))}</strong><small>${escapeHtml(d.description)}</small></td><td>${badge(d.dispute_status)}</td><td><div class="action-group"><button class="table-action approve" data-action="resolve-dispute" data-id="${d.id}" data-decision="resolved">Resolve</button><button class="table-action reject" data-action="resolve-dispute" data-id="${d.id}" data-decision="rejected">Dismiss</button></div></td></tr>`).join('');
   const userRows = data.users.map(u => `<tr><td><strong>${escapeHtml(u.full_name)}</strong><small>${escapeHtml(u.email)}</small></td><td>${badge(u.role)}</td><td>${badge(u.is_active ? 'active' : 'inactive')}</td><td>${date(u.created_at)}</td></tr>`).join('');
   const orderRows = data.recentOrders.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${date(o.created_at)}</small></td><td>${platformBadge(o.source_platform, o.external_url, o.external_order_id)}</td><td>${escapeHtml(o.buyer_name)}</td><td>${escapeHtml(o.seller_name)}</td><td>${money(o.total_amount)}</td><td>${badge(o.order_status)}</td></tr>`).join('');
   return `<section class="stat-grid">${statCard('Registered users', s.total_users, 'Buyer, seller and admin accounts', '◎')}${statCard('Pending reviews', s.pending_verifications, 'Transactions awaiting admin review', '◈')}${statCard('Open disputes', s.open_disputes, 'Cases requiring attention', '⚑')}${statCard('Verified volume', money(s.verified_volume), 'Transactions marked verified', '↗', 'sand-card')}</section>
-  <div class="content-grid dashboard-content-grid">${panel('Verification queue','Review payments across direct, Facebook, Instagram & Threads orders',table(['Transaction','Platform','Buyer','Seller','Amount','Status','Decision'],queueRows,'No transactions are waiting for manual review.'),'<a class="text-link" href="#verifications" data-view="verifications">Open queue ↗</a>')}${panel('Open disputes','Cases requiring administrative attention',table(['Order','Opened by','Reason','Status'],disputeRows,'No open disputes.'),'<a class="text-link" href="#disputes" data-view="disputes">View disputes ↗</a>')}</div>
+  <div class="content-grid dashboard-content-grid">${panel('Verification queue','Review payments across direct, Facebook, Instagram & Threads orders',table(['Transaction','Platform','Buyer','Seller','Amount','Status','Decision'],queueRows,'No transactions are waiting for manual review.'),'<a class="text-link" href="#verifications" data-view="verifications">Open queue ↗</a>')}${panel('Open disputes','Cases requiring administrative attention',table(['Order','Opened by','Reason','Status','Decision'],disputeRows,'No open disputes.'),'<a class="text-link" href="#disputes" data-view="disputes">View disputes ↗</a>')}</div>
   <div class="content-grid dashboard-content-grid">${panel('Recent users','Latest accounts registered on TrustLedger',table(['User','Role','Status','Joined'],userRows,'No users found.'))}${panel('Recent orders','Platform-wide order activity',table(['Order','Platform','Buyer','Seller','Total','Status'],orderRows,'No orders found.'))}</div>`;
 }
+
 function renderSection(view) {
   const d = state.data;
   if (view === 'overview') return state.role === 'buyer' ? buyerView(d) : state.role === 'seller' ? sellerView(d) : adminView(d);
   if (view === 'shop' && state.role === 'buyer') return panel('Browse shop','Listings linked from Facebook, Instagram, Threads & TrustLedger',shopGrid(d.marketplace || []));
-  if (view === 'sync' && state.role === 'buyer') return socialSyncPanel(d.marketplace || []);
+  if (view === 'sync' && state.role === 'buyer') return socialSyncPanel();
   if (view === 'orders') {
     const list = state.role === 'admin' ? d.recentOrders : d.orders;
+    if (state.role === 'buyer') {
+      const rows = list.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${escapeHtml(o.items || date(o.created_at))}</small></td><td>${platformBadge(o.source_platform, o.external_url, o.external_order_id)}</td><td>${escapeHtml(o.seller_name || '')}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || '—')}</td><td>${badge(o.order_status)}</td><td>${buyerOrderActions(o)}</td></tr>`).join('');
+      return panel('My orders','Cross-platform order records loaded from PostgreSQL',table(['Order','Platform','Seller','Total','Payment','Order status','Action'],rows,'No orders available.'));
+    }
     const rows = list.map(o => `<tr><td><strong>${escapeHtml(o.order_code)}</strong><small>${escapeHtml(o.items || date(o.created_at))}</small></td><td>${platformBadge(o.source_platform, o.external_url, o.external_order_id)}</td><td>${escapeHtml(o.buyer_name || o.seller_name || '')}</td><td>${money(o.total_amount)}</td><td>${badge(o.payment_status || '—')}</td><td>${badge(o.order_status)}</td></tr>`).join('');
-    return panel(state.role === 'buyer' ? 'My orders' : state.role === 'seller' ? 'Store orders' : 'All orders','Cross-platform order records loaded from PostgreSQL',table(['Order','Platform','Other party','Total','Payment','Order status'],rows,'No orders available.'));
+    return panel(state.role === 'seller' ? 'Store orders' : 'All orders','Cross-platform order records loaded from PostgreSQL',table(['Order','Platform','Other party','Total','Payment','Order status'],rows,'No orders available.'));
   }
   if (view === 'products' && state.role === 'seller') {
     const productRows = d.products.map(sellerProductRow).join('');
@@ -154,7 +171,7 @@ function renderSection(view) {
   }
   if (view === 'notifications' && state.role !== 'admin') return panel('Notifications','Recent account updates',notificationList(d.notifications));
   if (view === 'verifications' && state.role === 'admin') return panel('Verification queue','Manual review actions are recorded in the audit log',table(['Transaction','Platform','Buyer','Seller','Amount','Status','Decision'],d.verificationQueue.map(t=>`<tr><td>${escapeHtml(t.transaction_reference)}<small>${escapeHtml(t.order_code)}</small></td><td>${platformBadge(t.source_platform, t.external_url, t.external_order_id)}</td><td>${escapeHtml(t.buyer_name)}</td><td>${escapeHtml(t.seller_name)}</td><td>${money(t.amount)}</td><td>${badge(t.payment_status)}</td><td><div class="action-group"><button class="table-action approve" data-action="verify" data-id="${t.transaction_id}" data-decision="verified">Approve</button><button class="table-action reject" data-action="verify" data-id="${t.transaction_id}" data-decision="rejected">Reject</button></div></td></tr>`).join('')));
-  if (view === 'disputes' && state.role === 'admin') return panel('Dispute management','Open and in-review cases',table(['Order','Opened by','Reason','Status'],d.disputes.map(x=>`<tr><td>${escapeHtml(x.order_code)}</td><td>${escapeHtml(x.opened_by)}</td><td>${escapeHtml(x.reason)}</td><td>${badge(x.dispute_status)}</td></tr>`).join('')));
+  if (view === 'disputes' && state.role === 'admin') return panel('Dispute management','Open and in-review cases',table(['Order','Opened by','Reason','Status','Decision'],d.disputes.map(x=>`<tr><td><strong>${escapeHtml(x.order_code)}</strong><small>${date(x.created_at)}</small></td><td>${escapeHtml(x.opened_by)}</td><td><strong>${escapeHtml(titleCase(x.reason))}</strong><small>${escapeHtml(x.description)}</small></td><td>${badge(x.dispute_status)}</td><td><div class="action-group"><button class="table-action approve" data-action="resolve-dispute" data-id="${x.id}" data-decision="resolved">Resolve</button><button class="table-action reject" data-action="resolve-dispute" data-id="${x.id}" data-decision="rejected">Dismiss</button></div></td></tr>`).join(''),'No open disputes.'));
   if (view === 'users' && state.role === 'admin') return panel('User directory','Accounts registered on the platform',table(['User','Role','Status','Joined'],d.users.map(u=>`<tr><td>${escapeHtml(u.full_name)}<small>${escapeHtml(u.email)}</small></td><td>${badge(u.role)}</td><td>${badge(u.is_active?'active':'inactive')}</td><td>${date(u.created_at)}</td></tr>`).join('')));
   if (view === 'account') return panel('Account details','Your authenticated TrustLedger identity',`<div class="account-grid"><div><small>Full name</small><strong>${escapeHtml(state.user.fullName)}</strong></div><div><small>Email address</small><strong>${escapeHtml(state.user.email)}</strong></div><div><small>Role</small><strong>${titleCase(state.role)}</strong></div><div><small>Access</small><strong>Role-based session</strong></div></div>`);
   return panel('Workspace','Select an available workspace section','<div class="empty-state compact">This section is not available for your account role.</div>');
@@ -246,6 +263,67 @@ function closeOrderModal() {
   document.querySelector('#orderModal')?.classList.remove('open');
 }
 
+function ensureDisputeModal() {
+  if (document.querySelector('#disputeModal')) return;
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal-backdrop" id="disputeModal" aria-hidden="true">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div><h2>Report order issue</h2><p id="disputeModalSub" class="panel-sub"></p></div>
+          <button type="button" class="modal-close" id="closeDisputeModal" aria-label="Close">✕</button>
+        </div>
+        <form id="disputeForm" class="inline-form">
+          <input type="hidden" id="disputeOrderId">
+          <label>Reason
+            <select name="reason" required>
+              <option value="Item not received">Item not received</option>
+              <option value="Damaged or defective item">Damaged or defective item</option>
+              <option value="Wrong item received">Wrong item received</option>
+              <option value="Missing parts or accessories">Missing parts or accessories</option>
+              <option value="Other issue">Other issue</option>
+            </select>
+          </label>
+          <label>Description
+            <textarea name="description" rows="4" required minlength="5" maxlength="2000" placeholder="Describe the issue clearly so an admin can review it..."></textarea>
+          </label>
+          <button class="primary-button" type="submit">Submit dispute <span>⚑</span></button>
+        </form>
+      </div>
+    </div>
+  `);
+  const closeIt = () => document.querySelector('#disputeModal')?.classList.remove('open');
+  document.querySelector('#closeDisputeModal').addEventListener('click', closeIt);
+  document.querySelector('#disputeModal').addEventListener('click', (e) => { if (e.target.id === 'disputeModal') closeIt(); });
+  document.querySelector('#disputeForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const orderId = document.querySelector('#disputeOrderId').value;
+    const form = new FormData(event.target);
+    const btn = event.target.querySelector('button[type="submit"]');
+    btn.disabled = true;
+    try {
+      const res = await dashboardApi(`/api/dashboard/orders/${orderId}/dispute`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: form.get('reason'), description: form.get('description') })
+      });
+      closeIt();
+      event.target.reset();
+      toast(res.message || 'Dispute submitted.');
+      await refresh();
+    } catch (error) {
+      toast(error.message, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function openDisputeModal(orderId, orderCode) {
+  ensureDisputeModal();
+  document.querySelector('#disputeOrderId').value = orderId;
+  document.querySelector('#disputeModalSub').textContent = `Order ${orderCode}`;
+  document.querySelector('#disputeModal').classList.add('open');
+}
+
 async function loadDashboard() {
   try {
     const { user, role, data } = await dashboardApi('/api/dashboard/overview');
@@ -275,7 +353,7 @@ async function refresh(silent = false) {
 setInterval(() => {
   const activeTag = document.activeElement?.tagName;
   const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
-  const modalOpen = document.querySelector('#orderModal')?.classList.contains('open');
+  const modalOpen = document.querySelector('#orderModal')?.classList.contains('open') || document.querySelector('#disputeModal')?.classList.contains('open');
   if (!document.hidden && state.role && !isTyping && !modalOpen) refresh(true).catch(() => {});
 }, 15000);
 
@@ -289,6 +367,10 @@ document.addEventListener('click', async (event) => {
     if (product) openOrderModal(product);
     return;
   }
+  if (action.dataset.action === 'open-dispute') {
+    openDisputeModal(action.dataset.id, action.dataset.code || '');
+    return;
+  }
   action.disabled = true;
   try {
     if (action.dataset.action === 'verify') {
@@ -297,6 +379,18 @@ document.addEventListener('click', async (event) => {
       if (decision === 'rejected' && !reason.trim()) { action.disabled = false; return; }
       await dashboardApi(`/api/dashboard/transactions/${action.dataset.id}/review`, { method: 'POST', body: JSON.stringify({ decision, reason }) });
       toast(`Transaction ${decision}.`);
+    } else if (action.dataset.action === 'resolve-dispute') {
+      const decision = action.dataset.decision;
+      const resolution = window.prompt(
+        decision === 'resolved' ? 'Enter resolution / refund note:' : 'Enter reason for dismissing this dispute:',
+        decision === 'resolved' ? 'Refund approved by administrator.' : 'Order verified as delivered properly.'
+      );
+      if (resolution === null) { action.disabled = false; return; }
+      await dashboardApi(`/api/dashboard/disputes/${action.dataset.id}/resolve`, {
+        method: 'POST',
+        body: JSON.stringify({ decision, resolution })
+      });
+      toast(`Dispute ${decision}.`);
     } else if (action.dataset.action === 'confirm-delivery') {
       await dashboardApi(`/api/dashboard/orders/${action.dataset.id}/confirm-delivery`, { method: 'POST', body: '{}' }); toast('Order marked as completed.');
     } else if (['order-processing', 'order-shipped', 'order-delivered'].includes(action.dataset.action)) {
@@ -377,6 +471,7 @@ document.addEventListener('click', (e) => {
     setSidebarOpen(false);
   }
 });
+
 loadDashboard();
 
 const logoutButton = document.querySelector('#logoutButton');
@@ -408,4 +503,3 @@ if (topActions && !document.querySelector('#themeToggle')) {
     applyTheme(next);
   });
 }
-
