@@ -257,8 +257,9 @@ async function loadDashboard() {
   }
 }
 
-async function refresh() {
+async function refresh(silent = false) {
   const { data } = await dashboardApi('/api/dashboard/overview');
+  if (silent && JSON.stringify(data) === JSON.stringify(state.data)) return;
   state.data = data;
   document.querySelector('#dashboardContent').innerHTML = renderSection(state.view);
 }
@@ -267,8 +268,8 @@ setInterval(() => {
   const activeTag = document.activeElement?.tagName;
   const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
   const modalOpen = document.querySelector('#orderModal')?.classList.contains('open');
-  if (!document.hidden && state.role && !isTyping && !modalOpen) refresh().catch(() => {});
-}, 6000);
+  if (!document.hidden && state.role && !isTyping && !modalOpen) refresh(true).catch(() => {});
+}, 15000);
 
 document.addEventListener('click', async (event) => {
   const nav = event.target.closest('[data-view]');
