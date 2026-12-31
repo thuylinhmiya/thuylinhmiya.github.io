@@ -83,9 +83,11 @@ async function buyerOverview(userId) {
       COALESCE(NULLIF(o.external_seller_name, ''), u.full_name) AS seller_name,
       (SELECT string_agg(oi.product_name || ' × ' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id=o.id) AS items,
       (SELECT t.payment_status FROM transactions t WHERE t.order_id=o.id ORDER BY t.created_at DESC LIMIT 1) AS payment_status,
-      (SELECT s.shipment_status FROM shipments s WHERE s.order_id=o.id LIMIT 1) AS shipment_status
+      (SELECT s.shipment_status FROM shipments s WHERE s.order_id=o.id LIMIT 1) AS shipment_status,
+      (SELECT s.tracking_code FROM shipments s WHERE s.order_id=o.id LIMIT 1) AS tracking_code,
+      (SELECT s.carrier_name FROM shipments s WHERE s.order_id=o.id LIMIT 1) AS carrier_name
       FROM orders o JOIN users u ON u.id=o.seller_id WHERE o.buyer_id=$1
-      ORDER BY o.created_at DESC LIMIT 15`, [userId]),
+      ORDER BY o.created_at DESC LIMIT 20`, [userId]),
     pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications
       WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId]),
     pool.query(`SELECT p.id,p.name,p.description,p.price,p.stock_quantity,p.seller_id,p.image_url,
@@ -118,9 +120,10 @@ async function sellerOverview(userId) {
       o.source_platform,o.external_order_id,o.external_url,
       COALESCE(NULLIF(o.external_buyer_name, ''), u.full_name) AS buyer_name,
       (SELECT t.payment_status FROM transactions t WHERE t.order_id=o.id ORDER BY t.created_at DESC LIMIT 1) AS payment_status,
-      (SELECT string_agg(oi.product_name || ' × ' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id=o.id) AS items
+      (SELECT string_agg(oi.product_name || ' × ' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id=o.id) AS items,
+      (SELECT s.tracking_code FROM shipments s WHERE s.order_id=o.id LIMIT 1) AS tracking_code
       FROM orders o JOIN users u ON u.id=o.buyer_id WHERE o.seller_id=$1
-      ORDER BY o.created_at DESC LIMIT 15`, [userId]),
+      ORDER BY o.created_at DESC LIMIT 20`, [userId]),
     pool.query(`SELECT id,name,price,stock_quantity,status,image_url,source_platform,external_url,created_at FROM products WHERE seller_id=$1 AND status <> 'draft' ORDER BY created_at DESC LIMIT 15`, [userId]),
     pool.query(`SELECT id,title,message,notification_type,is_read,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 6`, [userId])
   ]);
@@ -158,9 +161,10 @@ async function adminOverview() {
     pool.query(`SELECT o.order_code,o.total_amount,o.order_status,o.created_at,
       o.source_platform,o.external_order_id,o.external_url,
       COALESCE(NULLIF(o.external_buyer_name, ''), b.full_name) AS buyer_name,
-      COALESCE(NULLIF(o.external_seller_name, ''), s.full_name) AS seller_name
+      COALESCE(NULLIF(o.external_seller_name, ''), s.full_name) AS seller_name,
+      (SELECT s2.tracking_code FROM shipments s2 WHERE s2.order_id=o.id LIMIT 1) AS tracking_code
       FROM orders o JOIN users b ON b.id=o.buyer_id JOIN users s ON s.id=o.seller_id
-      ORDER BY o.created_at DESC LIMIT 16`)
+      ORDER BY o.created_at DESC LIMIT 20`)
   ]);
   return { stats: stats.rows[0], verificationQueue: queue.rows, disputes: disputes.rows, users: users.rows, recentOrders: recentOrders.rows };
 }

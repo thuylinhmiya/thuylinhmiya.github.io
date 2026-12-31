@@ -1055,3 +1055,81 @@ html[data-theme="dark"] .chat-input-row input { background: #141024; border-colo
 @media (max-width: 360px) {
   .stat-grid { grid-template-columns: 1fr; }
 }
+
+/* === Search bar, Platform Filter Pills & Tracking Code === */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.filter-search {
+  flex: 1 1 240px;
+  min-width: 0;
+  height: 44px;
+  border: 1px solid #e6dfd5;
+  border-radius: 12px;
+  background: var(--paper);
+  padding: 0 14px;
+  font: 500 14px 'DM Sans', sans-serif;
+  color: var(--ink);
+  outline: none;
+}
+.filter-search:focus {
+  border-color: #8c7ba9;
+  box-shadow: 0 0 0 3px rgba(85, 70, 111, .1);
+}
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.filter-pill {
+  border: 1px solid #e2dbd0;
+  background: var(--paper);
+  color: #5a506d;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font: 700 12px 'DM Sans', sans-serif;
+  cursor: pointer;
+  transition: all .18s ease;
+}
+.filter-pill:hover { background: #f0ebf5; }
+.filter-pill.active {
+  background: var(--purple);
+  color: #fff;
+  border-color: var(--purple);
+}
+.tracking-code {
+  display: block;
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #6b598a;
+  letter-spacing: .2px;
+}
+
+html[data-theme="dark"] .filter-search {
+  background: #141024;
+  border-color: rgba(255, 255, 255, .14);
+  color: #f2edf9;
+}
+html[data-theme="dark"] .filter-pill {
+  background: #251f3d;
+  border-color: rgba(255, 255, 255, .12);
+  color: #d6cee8;
+}
+html[data-theme="dark"] .filter-pill:hover { background: #312950; }
+html[data-theme="dark"] .filter-pill.active {
+  background: #6f59a8;
+  border-color: #6f59a8;
+  color: #fff;
+}
+html[data-theme="dark"] .tracking-code { color: #efd5a3; }
+
+@media (max-width: 640px) {
+  .filter-bar { flex-direction: column; align-items: stretch; }
+  .filter-search { flex: none; width: 100%; font-size: 16px; }
+}
